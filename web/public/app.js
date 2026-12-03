@@ -27,18 +27,20 @@
     return data;
   }
 
-  async function analyze(teamId) {
-    const payload = {
+  async function analyze(teamId, demo = state.payload?.demo && teamId !== undefined) {
+    const payload = demo ? { demo: true } : {
       league_url: urlInput.value.trim(),
       espn_s2: $("#espn-s2").value.trim(),
       swid: $("#swid").value.trim(),
     };
     if (teamId) payload.team_id = teamId;
     goBtn.disabled = true;
-    setStatus("Pulling your league from ESPN, re-scoring projections and searching for trades. This takes 10 to 40 seconds.", "busy");
+    demoBtn.disabled = true;
+    setStatus(demo ? "Loading the demo league and searching for trades. This takes about 10 seconds."
+      : "Pulling your league from ESPN, re-scoring projections and searching for trades. This takes 10 to 40 seconds.", "busy");
     try {
       const data = await post("/api/analyze", payload);
-      localStorage.setItem("ff_league_url", payload.league_url);
+      if (!demo) localStorage.setItem("ff_league_url", payload.league_url);
       state = { payload: { ...payload, team_id: data.league.my_team_id }, data };
       render();
       setStatus(`Done in ${data.seconds}s.`);
@@ -49,11 +51,14 @@
       setStatus(err.message, "error");
     } finally {
       goBtn.disabled = false;
+      demoBtn.disabled = false;
     }
   }
 
-  form.addEventListener("submit", (e) => { e.preventDefault(); analyze(); });
-  $("#my-team").addEventListener("change", (e) => analyze(e.target.value));
+  const demoBtn = $("#demo");
+  form.addEventListener("submit", (e) => { e.preventDefault(); analyze(undefined, false); });
+  demoBtn.addEventListener("click", () => analyze(undefined, true));
+  $("#my-team").addEventListener("change", (e) => analyze(e.target.value, !!state.payload?.demo));
 
   document.querySelectorAll(".tabs button").forEach((btn) => btn.addEventListener("click", () => showTab(btn.dataset.tab)));
   function showTab(name) {
@@ -85,6 +90,7 @@
     const d = state.data;
     const L = d.league;
     $("#league-name").textContent = L.name;
+    $("#demo-note").hidden = !L.demo;
     const weeks = L.weeks.length ? `weeks ${L.weeks[0]}–${L.weeks[L.weeks.length - 1]}` : "no weeks left";
     $("#league-meta").textContent = `${L.season} season · ${L.teams.length} teams · projecting ${weeks}` +
       (L.playoff_weeks.length ? ` (playoffs ${L.playoff_weeks.join(", ")})` : "") +

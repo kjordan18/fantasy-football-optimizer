@@ -95,3 +95,9 @@ tr.me td { background: var(--chip); font-weight: 600; }
   .row, .grid2, .sim-grid, .sides { grid-template-columns: 1fr; flex-direction: column; display: grid; }
   .stat { min-width: 0; flex: 1; }
 }
+
+.demo-card { display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; border-color: var(--accent); }
+.demo-card h2 { margin-bottom: 2px; }
+.demo-card .hint { margin-top: 0; max-width: 620px; }
+.demo-actions { display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+.demo-actions a, .intro a { color: var(--accent); font-size: 0.9rem; }

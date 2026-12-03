@@ -17,8 +17,20 @@
   </header>
 
   <main class="wrap">
+    <div class="card demo-card">
+      <div>
+        <h2>No ESPN league? Try the demo</h2>
+        <p class="hint">A fictional 10-team half-PPR league drafted from this week's real projections. Every feature works:
+          lineup, waivers, power rankings, trade ideas and the trade simulator.</p>
+      </div>
+      <div class="demo-actions">
+        <button id="demo" class="primary" type="button">Open the demo league</button>
+        <a href="/methodology.html">How the model works &rarr;</a>
+      </div>
+    </div>
+
     <form id="league-form" class="card form" autocomplete="off">
-      <label for="league-url">ESPN league link</label>
+      <label for="league-url">Or analyze your own ESPN league</label>
       <div class="row">
         <input id="league-url" name="league_url" type="text" required
                placeholder="https://fantasy.espn.com/football/team?leagueId=123456&teamId=1">
@@ -43,6 +55,8 @@
         <div>
           <h2 id="league-name"></h2>
           <p class="hint" id="league-meta"></p>
+          <p class="hint" id="demo-note" hidden>Demo mode: the teams and records are made up; the players and projections are real.
+            Switch teams with the menu to see any roster from that team's point of view.</p>
         </div>
         <div class="team-pick">
           <label for="my-team">Your team</label>
@@ -83,7 +97,8 @@
 
   <footer class="wrap foot">
     <p>Built by Kevin Jordan. Projections are our own model; ESPN is used only for league data.
-      Not affiliated with ESPN. <a href="https://github.com/kjordan18" rel="noopener">GitHub</a></p>
+      Not affiliated with ESPN. <a href="/methodology.html">Methodology</a> ·
+      <a href="https://github.com/kjordan18/fantasy-football-optimizer" rel="noopener">Source code</a></p>
   </footer>
 
   <script src="/app.js"></script>

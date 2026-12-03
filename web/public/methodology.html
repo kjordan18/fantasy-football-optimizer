@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Methodology: how the Fantasy Football Model works</title>
+  <meta name="description" content="How the projection model, matchup and weather layers, lineup optimizer and trade engine work, how they were validated, and a glossary of every term on the site.">
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    .doc { max-width: 860px; }
+    .doc p, .doc li { max-width: 760px; }
+    .doc h2 { margin-top: 34px; font-size: 1.35rem; }
+    .doc h3 { margin-top: 22px; }
+    .toc { columns: 2; padding-left: 18px; margin: 0; }
+    .toc li { margin-bottom: 4px; }
+    .toc a, .doc a { color: var(--accent); }
+    .flow { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 16px 0; }
+    .flow div { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: 0.85rem; }
+    .flow b { display: block; font-size: 0.78rem; color: var(--accent); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px; }
+    dl.gloss { display: grid; grid-template-columns: 220px 1fr; gap: 10px 18px; margin: 0; }
+    dl.gloss dt { font-weight: 700; }
+    dl.gloss dd { margin: 0; color: var(--ink); }
+    .callout { border-left: 3px solid var(--accent); padding: 8px 14px; background: var(--card); border-radius: 0 8px 8px 0; margin: 14px 0; }
+    @media (max-width: 720px) { .flow { grid-template-columns: 1fr; } dl.gloss { grid-template-columns: 1fr; } .toc { columns: 1; } }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <p class="hint" style="margin:0 0 6px"><a href="/" style="color:var(--accent)">&larr; Back to the app</a></p>
+      <h1>How the model works</h1>
+      <p class="lede">A walkthrough of the projection models, how they were validated against ESPN, and how lineups and trades are scored.
+        A glossary of every term on the site is at the bottom.</p>
+    </div>
+  </header>
+
+  <main class="wrap doc">
+    <div class="card">
+      <ol class="toc">
+        <li><a href="#pipeline">The pipeline at a glance</a></li>
+        <li><a href="#data">Data</a></li>
+        <li><a href="#main">Per-channel projection model</a></li>
+        <li><a href="#matchup">Matchup layer</a></li>
+        <li><a href="#weather">Weather model</a></li>
+        <li><a href="#range">Floor and ceiling</a></li>
+        <li><a href="#scoring">Re-scoring for any league</a></li>
+        <li><a href="#lineup">Lineup optimizer</a></li>
+        <li><a href="#trades">Trade engine</a></li>
+        <li><a href="#validation">Validation vs ESPN</a></li>
+        <li><a href="#arch">How the website runs</a></li>
+        <li><a href="#limits">Limitations</a></li>
+        <li><a href="#glossary">Glossary</a></li>
+      </ol>
+    </div>
+
+    <h2 id="pipeline">The pipeline at a glance</h2>
+    <div class="flow">
+      <div><b>1. Data</b>nflverse play-by-play, player stats, snaps, injuries, depth charts, Vegas lines</div>
+      <div><b>2. Main model</b>One gradient-boosting model per position per scoring channel</div>
+      <div><b>3. Adjust</b>Matchup features (Vegas, usage, teammates, unit ratings, rest) and weather</div>
+      <div><b>4. Re-score</b>Channels converted to each league's ESPN scoring rules</div>
+      <div><b>5. Decide</b>Lineup optimizer, waiver moves, power rankings, trade search</div>
+    </div>
+    <p>Steps 1 to 3 run once a week on a local machine and export projections for the ~700 most-owned players for every remaining week.
+      Steps 4 and 5 run on demand in the browser request for whichever league is loaded.</p>
+
+    <h2 id="data">Data</h2>
+    <ul>
+      <li><strong>Player and team data:</strong> weekly player stats, play-by-play, snap counts, depth charts, injury reports, rosters and
+        schedules from <a href="https://nflverse.nflverse.com/" rel="noopener">nflverse</a>, 2017 onward (2018 onward for training).</li>
+      <li><strong>Defense / special teams:</strong> each team's D/ST fantasy points are rebuilt from play-by-play (sacks, takeaways, return
+        touchdowns, safeties, blocked kicks, points and yards allowed), so D/ST is projected the same way as players.</li>
+      <li><strong>Vegas lines:</strong> spreads and totals from nflverse schedules, turned into implied team totals.</li>
+      <li><strong>Weather:</strong> hourly stadium weather from Open-Meteo (historical archive for training, forecast for the coming week).</li>
+      <li><strong>League data:</strong> ESPN's fantasy API supplies rosters, lineup slots, scoring rules and free agents. ESPN's own projections
+        are never a model input; they are only used as a benchmark.</li>
+    </ul>
+
+    <h2 id="main">Per-channel projection model</h2>
+    <p>Instead of predicting a player's total fantasy points directly, the model predicts each <em>scoring channel</em> separately and sums them:
+      passing yards, passing TDs, interceptions, rushing yards and TDs, receptions, receiving yards and TDs, fumbles, two-point conversions,
+      200-yard bonuses, field goals, missed field goals and extra points (plus eight D/ST channels). That has two benefits: each model learns a
+      simpler target, and the projection can be re-scored for any league's settings.</p>
+    <ul>
+      <li><strong>Algorithm:</strong> scikit-learn <code>HistGradientBoostingRegressor</code> (shallow trees, depth 3, 100 iterations), one per
+        position and channel.</li>
+      <li><strong>Features:</strong> 3- and 6-game trailing averages of every channel and usage stat (targets, carries, receptions, yards, TDs,
+        field goal attempts...), always lagged so a week never sees its own result; what the opponent has allowed to that position over its
+        last 6 games; and games played to date.</li>
+      <li><strong>Training split:</strong> train on 2018 to 2023, tune on 2024, hold out 2025 as an untouched test season. In-season, models
+        are refit weekly on everything before the week being projected.</li>
+      <li><strong>Availability:</strong> players on bye, ruled out, on injured reserve or suspended are projected at zero with a note.</li>
+    </ul>
+
+    <h2 id="matchup">Matchup layer</h2>
+    <p>Six feature groups are added on top of recent form. Each group is kept for a position only if it lowered that position's error
+      in a held-out backtest, so a group that adds noise is dropped automatically.</p>
+    <dl class="gloss">
+      <dt>Vegas lines</dt><dd>Implied team total, opponent implied total, spread, over/under, and this week's implied total vs the team's norm.</dd>
+      <dt>Usage / opportunity</dt><dd>Snap share, target share, air-yards share, WOPR, carry share, red-zone and goal-line share, and expected fantasy points.</dd>
+      <dt>Teammate availability</dt><dd>Targets, carries and air yards vacated by injured or departed teammates, and the starting QB's efficiency (EPA per dropback).</dd>
+      <dt>Unit ratings</dt><dd>Opponent-adjusted ratings for every team's pass offense, pass protection, run blocking, pass rush, pass defense and run defense.
+        Fit as a recency-weighted ridge regression over plays (league average + offense effect + defense effect), with a 6-week half-life.</dd>
+      <dt>Rest and travel</dt><dd>Rest days and rest advantage, short weeks, coming off a bye, home / neutral site, division games, time zones crossed, early West-coast kickoffs, prime time.</dd>
+      <dt>Depth chart and injury report</dt><dd>Depth-chart rank and practice / game status.</dd>
+    </dl>
+    <p class="hint">Currently selected: QB and WR use Vegas, usage, teammates, unit ratings and rest/travel; RB uses Vegas and teammates; TE uses usage and teammates.</p>
+
+    <h2 id="weather">Weather model</h2>
+    <p>Every outdoor game since 2012 is matched to its actual hourly weather. For each position, a regression of fantasy output on the player's
+      normal expectation, interacted with wind, cold, rain and snow (with game-clustered standard errors), measures the percentage effect of each
+      condition. Effects are shrunk toward zero in proportion to their uncertainty, then applied to this week's forecast as per-team, per-position
+      multipliers. Dome games are left unchanged.</p>
+
+    <h2 id="range">Floor and ceiling</h2>
+    <p>The floor and ceiling are the 10th and 90th percentiles of the model's historical misses, by position and by projection size
+      (a 25-point QB projection misses differently from an 8-point one). About 8 in 10 outcomes should land between them.</p>
+
+    <h2 id="scoring">Re-scoring for any league</h2>
+    <p>Projections are exported as points per channel under a reference half-PPR rule set. For a loaded league, each channel is converted with
+      the ratio of that league's rule to the reference rule (for example, full PPR doubles the receptions channel, and 6-point passing TDs scale the
+      passing-TD channel by 1.5). D/ST points-allowed and yards-allowed tiers are not linear, so those two channels shift by the difference in each
+      league's expected tier value instead.</p>
+
+    <h2 id="lineup">Lineup optimizer</h2>
+    <p>Choosing a lineup is an assignment problem: players on one side, the league's real starting slots (including FLEX, superflex and
+      RB/WR combos) on the other, each player only eligible for certain slots. It is solved exactly with the Hungarian algorithm
+      (<code>scipy.optimize.linear_sum_assignment</code>) for every remaining week.</p>
+
+    <h2 id="trades">Trade engine</h2>
+    <ol>
+      <li><strong>Lineup impact.</strong> For each remaining week, both teams' best lineups are solved before and after the trade, and the
+        starters' points are summed. A bench player you would never start adds about zero; filling a bye-week hole adds a lot.</li>
+      <li><strong>Roster size.</strong> A team that receives more players than it sends drops whoever hurts its lineup least; a team that
+        receives fewer picks up the best free agent.</li>
+      <li><strong>Waivers first.</strong> Both teams get their best free-agent swaps before and after the trade, so a trade is not credited
+        with a pickup that was available anyway.</li>
+      <li><strong>Positional scarcity.</strong> Replacement level is the best free agent at each position. Value over replacement (VOR)
+        measures how much a player is worth beyond what is on waivers, and the VOR balance shows whether the other manager is likely to see the
+        trade as fair.</li>
+      <li><strong>Search.</strong> The trade finder tries 1-for-1, 2-for-1, 1-for-2 and 2-for-2 trades among each team's most valuable players
+        and keeps the ones where your lineup gains and theirs does not lose, ranked by the smaller of the two gains.</li>
+    </ol>
+
+    <h2 id="validation">Validation vs ESPN</h2>
+    <p>Every finished week of the last two seasons was re-projected <em>walk-forward</em> (each week predicted using only data available before
+      it) and scored against what actually happened, next to ESPN's projection for the same player-week in the same league scoring.</p>
+    <div id="bench"><p class="hint">Loading the latest numbers...</p></div>
+    <div class="callout">ESPN's projections are a strong benchmark: professional analysts plus late news. Matching them within a few tenths of a
+      point per player-week from public data alone, and tying them at RB, WR and kicker, is the bar this project measures itself against.</div>
+
+    <h2 id="arch">How the website runs</h2>
+    <p>Retraining takes minutes and about 200 MB of cached data, too heavy for a serverless request, so the work is split. A weekly job on a
+      local machine runs the full pipeline and exports a ~1 MB projection file. The site (Python on Vercel) pulls a league from ESPN, re-scores
+      the projections, solves every team's lineups and runs the trade search in a few seconds. ESPN login cookies, when a private league needs
+      them, are passed to ESPN for that request only and are never stored.</p>
+    <p><a href="https://github.com/kjordan18/fantasy-football-optimizer" rel="noopener">Source code on GitHub</a></p>
+
+    <h2 id="limits">Limitations</h2>
+    <ul>
+      <li>Projections refresh once a week, so news after the export (a late scratch, a surprise inactive) is not reflected until the next run.</li>
+      <li>Only the ~700 most-owned players are projected; deeper players show as 0.</li>
+      <li>Rest-of-season weeks after the next one use the main model without matchup and weather adjustments, discounted for typical injury risk.</li>
+      <li>Rookies and players with fewer than three games of history have thin inputs and wider misses.</li>
+    </ul>
+
+    <h2 id="glossary">Glossary</h2>
+    <div class="card">
+      <dl class="gloss">
+        <dt>Projection (Proj)</dt><dd>The model's median expected fantasy points for a player in a week, in the loaded league's scoring.</dd>
+        <dt>Floor / Ceiling</dt><dd>10th and 90th percentile outcomes, from the model's historical misses.</dd>
+        <dt>Scoring channel</dt><dd>One way of scoring points (passing yards, receptions, rushing TDs, sacks...). The model projects each separately.</dd>
+        <dt>Rest of season (ROS)</dt><dd>Sum of a player's projections over every remaining week of the fantasy season.</dd>
+        <dt>ROS starter points</dt><dd>For a team: the sum, over every remaining week, of the points its best possible lineup would score that week.</dd>
+        <dt>Power ranking</dt><dd>Teams ordered by ROS starter points.</dd>
+        <dt>Playoff weeks</dt><dd>The same starter points, counted only over the fantasy playoff weeks.</dd>
+        <dt>Replacement level</dt><dd>The ROS points of the best available free agent at a position.</dd>
+        <dt>Value over replacement (VOR)</dt><dd>A player's ROS points minus replacement level at his position: how much better he is than what is free on waivers.</dd>
+        <dt>Starter edge</dt><dd>Average rostered starter's ROS points minus replacement level, per position.</dd>
+        <dt>Scarcity index</dt><dd>Starter edge relative to the average across positions. Above 1 means starters there are harder to replace.</dd>
+        <dt>Value balance</dt><dd>VOR received minus VOR sent in a trade. Positive means you get more value on paper.</dd>
+        <dt>Your gain / their gain</dt><dd>Change in each team's ROS starter points from a trade, after roster-size moves and waiver pickups.</dd>
+        <dt>Waiver move</dt><dd>A free-agent add and roster drop that raises your ROS starter points.</dd>
+        <dt>Implied team total</dt><dd>Points a team is expected to score from the betting spread and over/under.</dd>
+        <dt>Vacated targets</dt><dd>Share of a team's targets that belonged to players who are out this week.</dd>
+        <dt>MAE</dt><dd>Mean absolute error: the average size of a miss, in fantasy points. Lower is better.</dd>
+        <dt>Walk-forward</dt><dd>Testing that only uses information available before each predicted week, the way the model is used for real.</dd>
+        <dt>Half-PPR</dt><dd>Half a point per reception. The demo league uses half-PPR with 4-point passing TDs.</dd>
+        <dt>OP / Superflex</dt><dd>A lineup slot that can hold a quarterback or any flex player.</dd>
+      </dl>
+    </div>
+  </main>
+
+  <footer class="wrap foot">
+    <p>Built by Kevin Jordan. Projections are our own model; ESPN is used only for league data. Not affiliated with ESPN.</p>
+  </footer>
+
+  <script>
+    (async () => {
+      const box = document.getElementById("bench");
+      const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      try {
+        const res = await fetch("/api/meta", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        const m = await res.json();
+        if (!m.benchmark) { box.innerHTML = ""; return; }
+        const rows = m.benchmark.map((r) => `<tr><td><span class="pos">${esc(r.position)}</span></td><td class="n">${r.n.toLocaleString()}</td>
+          <td class="n">${r.mae_ours.toFixed(2)}</td><td class="n">${r.mae_espn.toFixed(2)}</td>
+          <td class="n">${(r.mae_ours - r.mae_espn >= 0 ? "+" : "") + (r.mae_ours - r.mae_espn).toFixed(2)}</td><td>${esc(r.winner)}</td></tr>`).join("");
+        box.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Position</th><th class="n">Player-weeks</th><th class="n">Our MAE</th>
+          <th class="n">ESPN MAE</th><th class="n">Gap</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table></div>
+          <p class="hint">Fantasy-relevant player-weeks. "Too close" means the 95% bootstrap interval of the gap includes zero.
+          Projections last updated ${esc(new Date(m.generated_at).toLocaleString())} for ${m.players} players.</p>`;
+      } catch { box.innerHTML = ""; }
+    })();
+  </script>
+</body>
+</html>

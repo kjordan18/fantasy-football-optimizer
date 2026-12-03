@@ -174,6 +174,72 @@ def league_snapshot(league, my_team_id=None, swid=None):
 
 
 # --------------------------------------------------------------------------
+# Demo league (no ESPN account needed)
+# --------------------------------------------------------------------------
+DEMO_TEAMS = ["Gridiron Gurus", "Red Zone Rebels", "Fourth & Long", "Hail Mary Heroes", "Blitz Brigade",
+              "The Audibles", "Two-Minute Drill", "Pick Six Posse", "Sunday Scaries", "Waiver Wire Warriors"]
+DEMO_ROSTER = {"QB": 2, "RB": 5, "WR": 5, "TE": 2, "K": 1, "D/ST": 1}
+DEMO_SLOTS = {"QB": 1, "RB": 2, "WR": 2, "TE": 1, "RB/WR/TE": 1, "D/ST": 1, "K": 1, "BE": 7, "IR": 1}
+
+
+def demo_league():
+    """A made-up 10-team half-PPR league, drafted from our own projections with some noise.
+
+    Same every time (fixed seed), so visitors see stable results. Players are real NFL
+    players with this week's projections; the league, teams and records are fictional.
+    """
+    data = projections()
+    rng = np.random.default_rng(2026)
+    pool = []
+    for p in data["players"]:
+        total = sum(w.get("pts", 0.0) for w in p["weeks"].values())
+        pool.append((total * rng.lognormal(0, 0.18), p))
+    pool.sort(key=lambda x: -x[0])
+    n = len(DEMO_TEAMS)
+    counts = {t: dict.fromkeys(DEMO_ROSTER, 0) for t in range(1, n + 1)}
+    taken, rows = set(), []
+    rounds = sum(DEMO_ROSTER.values())
+    for rnd in range(rounds):
+        order = range(1, n + 1) if rnd % 2 == 0 else range(n, 0, -1)
+        for tid in order:
+            need_k_dst = rnd >= rounds - 2
+            for value, p in pool:
+                pos = p["pos"]
+                if p["id"] in taken or counts[tid][pos] >= DEMO_ROSTER[pos]:
+                    continue
+                if (pos in ("K", "D/ST")) != need_k_dst:   # kickers and defenses go in the last two rounds
+                    continue
+                taken.add(p["id"])
+                counts[tid][pos] += 1
+                rows.append(_demo_row(p, tid, DEMO_TEAMS[tid - 1], rnd + 1))
+                break
+    for p in data["players"]:
+        if p["id"] not in taken:
+            rows.append(_demo_row(p, 0, "Free agent", None))
+    wins = rng.integers(3, 10, size=n)
+    start = int(data["start_week"])
+    played = max(start - 1, 1)
+    teams = [{"team_id": i + 1, "name": name, "abbrev": "", "wins": int(min(wins[i], played)),
+              "losses": int(played - min(wins[i], played)), "ties": 0, "points_for": 0.0, "standing": None}
+             for i, name in enumerate(DEMO_TEAMS)]
+    final = 17
+    snapshot = {
+        "league_name": "Demo League (fictional teams, real projections)",
+        "season": data["season"], "current_week": start, "final_week": final,
+        "playoff_weeks": [15, 16, 17], "slot_counts": DEMO_SLOTS,
+        "roster_size": sum(v for k, v in DEMO_SLOTS.items() if k != "IR"),
+        "my_team_id": None, "teams": teams, "scoring": dict(data["base_rules"]), "demo": True,
+    }
+    return snapshot, pd.DataFrame(rows)
+
+
+def _demo_row(p, team_id, team_name, draft_round):
+    return {"fantasy_team_id": team_id, "fantasy_team": team_name, "espn_id": p["id"], "name": p["name"],
+            "position": p["pos"], "pro_team": p["team"], "lineup_slot": "BE" if team_id else "FA",
+            "eligible_slots": "", "injury_status": p.get("status", ""), "draft_round": draft_round}
+
+
+# --------------------------------------------------------------------------
 # Projections for this league
 # --------------------------------------------------------------------------
 def league_weekly(players, snapshot):
@@ -223,8 +289,17 @@ def _any_weeks(data):
 # Model (cached per league for a few minutes so the trade simulator is fast)
 # --------------------------------------------------------------------------
 def league_model(payload):
-    parsed = parse_league_url(payload.get("league_url", ""))
     data = projections()
+    if payload.get("demo"):
+        team_id = int(payload.get("team_id") or 1)
+        key = f"demo|{team_id}|{data['generated_at']}"
+        hit = _CACHE.get(key)
+        if hit and time.time() - hit["at"] < CACHE_SECONDS:
+            return hit
+        snapshot, players = demo_league()
+        snapshot["my_team_id"] = team_id if team_id in {t["team_id"] for t in snapshot["teams"]} else 1
+        return _build(key, snapshot, players, "demo")
+    parsed = parse_league_url(payload.get("league_url", ""))
     season = int(parsed.get("season") or data["season"])
     if season != int(data["season"]):
         raise UserError(f"Projections are for the {data['season']} season; that link is for {season}.")
@@ -238,12 +313,16 @@ def league_model(payload):
         return hit
     league = fetch_league(parsed["league_id"], season, s2, swid)
     snapshot, players = league_snapshot(league, team_id, swid)
+    return _build(key, snapshot, players, parsed["league_id"])
+
+
+def _build(key, snapshot, players, league_id):
     weekly, nxt, missing, weeks = league_weekly(players, snapshot)
     if weekly.empty:
         raise UserError("No projections left for this league's season (the fantasy season may be over).")
     model = LeagueModel(weekly, snapshot)
     entry = {"at": time.time(), "model": model, "snapshot": snapshot, "next": nxt, "missing": missing,
-             "weeks": weeks, "league_id": parsed["league_id"]}
+             "weeks": weeks, "league_id": league_id}
     for old in [k for k, v in _CACHE.items() if time.time() - v["at"] > CACHE_SECONDS]:
         _CACHE.pop(old, None)
     _CACHE[key] = entry
@@ -310,7 +389,7 @@ def analyze(payload):
               "record": f"{t['wins']}-{t['losses']}" + (f"-{t['ties']}" if t.get("ties") else "")}
              for t in snapshot["teams"]]
     result = {
-        "league": {"id": entry["league_id"], "name": snapshot.get("league_name") or f"League {entry['league_id']}",
+        "league": {"id": entry["league_id"], "demo": bool(snapshot.get("demo")), "name": snapshot.get("league_name") or f"League {entry['league_id']}",
                    "season": snapshot["season"], "teams": teams, "my_team_id": me,
                    "slots": [_label(s) for s in model.slots], "weeks": model.weeks,
                    "playoff_weeks": model.playoff_weeks},
@@ -377,3 +456,14 @@ def trade(payload):
 
     return clean({"weeks": res["weeks"], "playoff_weeks": res["playoff_weeks"], "a": side(res["a"]),
                   "b": side(res["b"]), "vor_balance": res["vor_balance"], "verdict": res["verdict"]})
+
+
+def meta(payload=None):
+    """When the projections were made and how they compare with ESPN (for the methodology page)."""
+    data = projections()
+    by_pos = {}
+    for p in data["players"]:
+        by_pos[p["pos"]] = by_pos.get(p["pos"], 0) + 1
+    return clean({"generated_at": data["generated_at"], "season": data["season"],
+                  "start_week": data["start_week"], "players": len(data["players"]), "by_position": by_pos,
+                  "benchmark": data.get("benchmark")})

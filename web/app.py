@@ -19,7 +19,7 @@ if WEB_DIR not in sys.path:
 
 from ffweb import core  # noqa: E402
 
-ROUTES = {"/api/analyze": core.analyze, "/api/trade": core.trade}
+ROUTES = {"/api/analyze": core.analyze, "/api/trade": core.trade, "/api/meta": core.meta}
 MAX_BODY = 64 * 1024
 
 
