@@ -24,12 +24,13 @@ import pandas as pd
 from ffweb.scoring import Rescorer
 from trade.engine import LeagueModel
 from trade.lineup import SLOT_LABELS, best_lineup, eligibility_matrix
+from trade.market import market_balance, market_values
 
 DATA_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "projections.json")
 FREE_AGENTS_PER_POSITION = 40
 POSITIONS = ("QB", "RB", "WR", "TE", "K", "D/ST")
 CACHE_SECONDS = 15 * 60
-TRADE_SEARCH_PER_TEAM = 5          # best players per side considered by the trade finder
+TRADE_SEARCH_PER_TEAM = 6          # best players per side considered by the trade finder
 
 _DATA = None
 _CACHE = {}
@@ -116,7 +117,21 @@ def _player_row(player, team_id, team_name):
         "lineup_slot": getattr(player, "lineupSlot", "") or ("FA" if team_id == 0 else "BE"),
         "eligible_slots": "|".join(getattr(player, "eligibleSlots", []) or []),
         "injury_status": getattr(player, "injuryStatus", "") or "",
+        "ppg": getattr(player, "avg_points", None) or None,
     }
+
+
+def draft_picks(league):
+    """{espn_id: overall pick} from this league's draft (auction leagues: rank by winning bid)."""
+    try:
+        picks = list(league.draft or [])
+    except Exception:  # noqa: BLE001
+        return {}
+    n_teams = max(len(league.teams), 1)
+    if picks and any((getattr(p, "bid_amount", 0) or 0) > 0 for p in picks):
+        ordered = sorted(picks, key=lambda p: -(getattr(p, "bid_amount", 0) or 0))
+        return {str(p.playerId): i + 1 for i, p in enumerate(ordered)}
+    return {str(p.playerId): (p.round_num - 1) * n_teams + p.round_pick for p in picks if p.round_num}
 
 
 def league_snapshot(league, my_team_id=None, swid=None):
@@ -169,6 +184,7 @@ def league_snapshot(league, my_team_id=None, swid=None):
         "my_team_id": my_team_id,
         "teams": teams,
         "scoring": rules,
+        "draft": draft_picks(league),
     }
     return snapshot, pd.DataFrame(rows)
 
@@ -197,7 +213,7 @@ def demo_league():
     pool.sort(key=lambda x: -x[0])
     n = len(DEMO_TEAMS)
     counts = {t: dict.fromkeys(DEMO_ROSTER, 0) for t in range(1, n + 1)}
-    taken, rows = set(), []
+    taken, rows, draft = set(), [], {}
     rounds = sum(DEMO_ROSTER.values())
     for rnd in range(rounds):
         order = range(1, n + 1) if rnd % 2 == 0 else range(n, 0, -1)
@@ -212,6 +228,7 @@ def demo_league():
                 taken.add(p["id"])
                 counts[tid][pos] += 1
                 rows.append(_demo_row(p, tid, DEMO_TEAMS[tid - 1], rnd + 1))
+                draft[str(p["id"])] = len(draft) + 1
                 break
     for p in data["players"]:
         if p["id"] not in taken:
@@ -228,7 +245,7 @@ def demo_league():
         "season": data["season"], "current_week": start, "final_week": final,
         "playoff_weeks": [15, 16, 17], "slot_counts": DEMO_SLOTS,
         "roster_size": sum(v for k, v in DEMO_SLOTS.items() if k != "IR"),
-        "my_team_id": None, "teams": teams, "scoring": dict(data["base_rules"]), "demo": True,
+        "my_team_id": None, "teams": teams, "scoring": dict(data["base_rules"]), "demo": True, "draft": draft,
     }
     return snapshot, pd.DataFrame(rows)
 
@@ -321,6 +338,14 @@ def _build(key, snapshot, players, league_id):
     if weekly.empty:
         raise UserError("No projections left for this league's season (the fantasy season may be over).")
     model = LeagueModel(weekly, snapshot)
+    data = projections()
+    adp = {str(p["id"]): p.get("adp") for p in data["players"]}
+    ppg = {}
+    if "ppg" in players:
+        ppg = {str(int(i)): float(v) for i, v in zip(players["espn_id"], players["ppg"])
+               if pd.notna(i) and pd.notna(v) and v}
+    model.market, signals = market_values(model.info, snapshot.get("draft"), adp, ppg)
+    snapshot["market_signals"] = signals
     entry = {"at": time.time(), "model": model, "snapshot": snapshot, "next": nxt, "missing": missing,
              "weeks": weeks, "league_id": league_id}
     for old in [k for k, v in _CACHE.items() if time.time() - v["at"] > CACHE_SECONDS]:
@@ -335,7 +360,7 @@ def _label(slot):
 
 def _player(model, pid, nxt=None):
     info = model.info.loc[pid]
-    out = {"id": pid, "name": info["name"], "pos": info["position"], "team": info["nfl_team"],
+    out = {"id": pid, "mkt": round(float((model.market or {}).get(pid, 0.0)), 2), "name": info["name"], "pos": info["position"], "team": info["nfl_team"],
            "status": str(info.get("injury_status") or ""), "ros": round(float(model.ros[pid]), 1),
            "vor": round(float(model.vor.get(pid, 0.0)), 1), "next": round(float(model.points[pid][0]), 1),
            "opp": str(model.opponents.loc[pid].iloc[0]) if len(model.weeks) else ""}
@@ -398,6 +423,7 @@ def analyze(payload):
         "missing": entry["missing"][:20],
         "power_rankings": model.power_rankings().to_dict("records"),
         "scarcity": model.scarcity.to_dict("records"),
+        "market_signals": snapshot.get("market_signals", []),
         "rosters": {str(tid): [_player(model, p) for p in sorted(ids, key=lambda p: -model.ros[p])]
                     for tid, ids in model.rosters.items()},
         "free_agents": sorted((_player(model, p, nxt) for p in model.free_agents), key=lambda r: -r["ros"])[:150],
@@ -413,7 +439,8 @@ def analyze(payload):
             moves.append({"add": _player(model, add, nxt), "drop": _player(model, drop, nxt),
                           "gain": round(model.lineup_value(new)[0] - model.lineup_value(ids)[0], 1)})
             ids = new
-        ideas = model.find_trades(me, top_n=TRADE_SEARCH_PER_TEAM, min_my_gain=3.0, their_tolerance=0.0)
+        ideas = model.find_trades(me, top_n=TRADE_SEARCH_PER_TEAM, min_my_gain=2.0, their_tolerance=0.0,
+                                  max_overpay=0.15, per_partner=2, per_player=3)
         result["my_team"] = {
             "lineup": lineup, "bench": bench,
             "lineup_total": round(sum(r["next"] for r in lineup), 1),
@@ -454,8 +481,13 @@ def trade(payload):
             "depth_change": {k: list(v) for k, v in s["depth_change"].items()},
         }
 
+    market = {}
+    if model.market:
+        market = {"a_view": round(market_balance(model.market, gets=b_sends, sends=a_sends), 3),
+                  "b_view": round(market_balance(model.market, gets=a_sends, sends=b_sends), 3)}
     return clean({"weeks": res["weeks"], "playoff_weeks": res["playoff_weeks"], "a": side(res["a"]),
-                  "b": side(res["b"]), "vor_balance": res["vor_balance"], "verdict": res["verdict"]})
+                  "b": side(res["b"]), "vor_balance": res["vor_balance"], "verdict": res["verdict"],
+                  "market": market})
 
 
 def meta(payload=None):

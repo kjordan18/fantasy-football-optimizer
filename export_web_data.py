@@ -15,7 +15,7 @@ league needed: the pool comes from ESPN's public player list) and saves:
       scoring channel, plus next week's floor / ceiling and notes.
       The web app re-scores the channels with each visitor's league rules.
 
-It also copies trade/engine.py and trade/lineup.py into web/trade/ so the
+It also copies trade/engine.py, lineup.py and market.py into web/trade/ so the
 web app uses exactly the same trade math as the Streamlit app.
 
 Nothing league-specific or secret goes into the export: no league IDs,
@@ -78,6 +78,7 @@ def fetch_player_pool(season, week, size=POOL_SIZE):
             "eligible_slots": "|".join(str(POSITION_MAP.get(s, "")) for s in player.get("eligibleSlots", [])),
             "injury_status": player.get("injuryStatus") or "ACTIVE",
             "percent_owned": float((player.get("ownership") or {}).get("percentOwned") or 0.0),
+            "adp": (player.get("ownership") or {}).get("averageDraftPosition"),
             "fantasy_team_id": 0,
             "fantasy_team": "",
         })
@@ -154,7 +155,7 @@ def sync_trade_engine():
     target = os.path.join(WEB_DIR, "trade")
     os.makedirs(target, exist_ok=True)
     header = "# GENERATED COPY of trade/{name}: edit the original, then run export_web_data.py\n"
-    for name in ("engine.py", "lineup.py"):
+    for name in ("engine.py", "lineup.py", "market.py"):
         with open(os.path.join(PROJECT_DIR, "trade", name), encoding="utf-8") as src:
             code = src.read()
         with open(os.path.join(target, name), "w", encoding="utf-8", newline="\n") as dst:
@@ -216,7 +217,9 @@ def export(season=None, week=None, ctx=None, base=None, use_weather=True, pool_s
         players.append({
             "id": int(player["espn_id"]), "name": player["name"], "pos": player["position"],
             "team": player["pro_team"], "status": player["injury_status"],
-            "owned": round(float(player["percent_owned"]), 1), "weeks": weeks,
+            "owned": round(float(player["percent_owned"]), 1),
+            "adp": round(float(player["adp"]), 1) if pd.notna(player.get("adp")) and player["adp"] > 0 else None,
+            "weeks": weeks,
         })
 
     # The league rules the channels were computed with (so the web app can convert them)

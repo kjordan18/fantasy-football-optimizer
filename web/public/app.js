@@ -5,6 +5,8 @@
   const num = (v, d = 1) => (v === null || v === undefined || Number.isNaN(v) ? "–" : Number(v).toFixed(d));
   const signed = (v, d = 1) => (v > 0 ? "+" : "") + num(v, d);
   const cls = (v) => (v > 0.05 ? "good" : v < -0.05 ? "bad" : "muted");
+  // How a manager sees a trade in market terms (value received vs sent, as a share)
+  const marketLabel = (v) => (v == null ? "–" : Math.abs(v) < 0.15 ? "Fair" : v > 0 ? `Wins ${Math.round(v * 100)}%` : `Pays ${Math.round(-v * 100)}%`);
 
   const form = $("#league-form");
   const status = $("#status");
@@ -177,16 +179,18 @@
     const m = state.data.my_team;
     if (!m) { p.innerHTML = `<div class="card">Pick your team first.</div>`; return; }
     p.innerHTML = `
-      <p class="hint">Trades where your rest-of-season starting lineup gains at least 3 points and the other team's lineup doesn't get worse,
-        after both teams make their best waiver moves. Sorted by the smaller of the two gains (the trades most likely to be accepted).
-        Value balance &gt; 0 means you receive more points over replacement than you send.</p>
+      <p class="hint">Trades where your rest-of-season starting lineup gains at least 2 points, the other team's lineup doesn't get worse
+        (after both teams make their best waiver moves), and the other manager wouldn't see it as a ripoff in <strong>market value</strong>:
+        a blend of draft position (this league's draft, or ESPN ADP), points per game so far, and our rest-of-season outlook.
+        "Their view" is how the trade looks to them in market value. Sorted by the smaller of the two lineup gains.</p>
       ${table([
         { label: "Partner", get: (r) => r.partner },
         { label: "You send", get: (r) => r.you_send },
         { label: "You get", get: (r) => r.you_get },
         { label: "Your gain", n: true, get: (r) => `<span class="${cls(r.your_gain)}">${signed(r.your_gain)}</span>`, html: true },
         { label: "Their gain", n: true, get: (r) => `<span class="${cls(r.their_gain)}">${signed(r.their_gain)}</span>`, html: true },
-        { label: "Value balance", n: true, get: (r) => signed(r.vor_balance, 0) },
+        { label: "Their view", n: true, get: (r) => marketLabel(r.their_market_view) },
+        { label: "Your view", n: true, get: (r) => marketLabel(r.your_market_view) },
         { label: "", get: (r) => `<button data-try="${r.partner_id}" data-send='${esc(JSON.stringify(r.send_ids))}' data-get='${esc(JSON.stringify(r.get_ids))}'>Open in simulator</button>`, html: true },
       ], m.trade_ideas)}`;
     p.querySelectorAll("button[data-try]").forEach((b) => b.addEventListener("click", () => {
@@ -245,7 +249,10 @@
         </div>`;
       const weekRows = r.weeks.map((w, i) => ({ w, ab: r.a.weekly_before[i], aa: r.a.weekly_after[i], bb: r.b.weekly_before[i], ba: r.b.weekly_after[i] }));
       out.innerHTML = `
-        <div class="card"><p class="verdict">${esc(r.verdict.headline)}</p><p class="hint" style="margin:0">${esc(r.verdict.fairness)}</p></div>
+        <div class="card"><p class="verdict">${esc(r.verdict.headline)}</p><p class="hint" style="margin:0">${esc(r.verdict.fairness)}</p>
+          ${r.market && r.market.a_view != null ? `<p class="hint" style="margin:6px 0 0">Market value (draft position, points per game, outlook):
+            ${esc(r.a.team)} ${esc(marketLabel(r.market.a_view).toLowerCase())}, ${esc(r.b.team)} ${esc(marketLabel(r.market.b_view).toLowerCase())}.
+            ${r.market.b_view < -0.15 ? `${esc(r.b.team)} would probably say no.` : r.market.a_view < -0.15 ? "You may be able to ask for more." : ""}</p>` : ""}</div>
         <div class="sides">${side(r.a)}${side(r.b)}</div>
         <h3>Starter points by week</h3>
         ${table([
@@ -314,6 +321,7 @@
         { label: `Wk ${wk}`, n: true, get: (r) => num(r.next) },
         { label: "Rest of season", n: true, get: (r) => num(r.ros) },
         { label: "Value over repl.", n: true, get: (r) => num(r.vor) },
+        { label: "Market value", n: true, get: (r) => num(r.mkt, 2) },
       ], rows);
     };
     ["#pf-q", "#pf-pos", "#pf-own"].forEach((s) => $(s).addEventListener("input", draw));

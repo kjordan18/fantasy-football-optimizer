@@ -138,8 +138,14 @@
       <li><strong>Positional scarcity.</strong> Replacement level is the best free agent at each position. Value over replacement (VOR)
         measures how much a player is worth beyond what is on waivers, and the VOR balance shows whether the other manager is likely to see the
         trade as fair.</li>
-      <li><strong>Search.</strong> The trade finder tries 1-for-1, 2-for-1, 1-for-2 and 2-for-2 trades among each team's most valuable players
-        and keeps the ones where your lineup gains and theirs does not lose, ranked by the smaller of the two gains.</li>
+      <li><strong>Market value.</strong> Lineup math says whether a trade helps; whether the other manager says yes depends on how they value
+        players. Market value blends three signals as z-scores: draft capital (pick number in this league's draft, or ESPN's average draft
+        position), production (points per game this season over a replaceable player at the position) and our rest-of-season VOR. The blend
+        is exponentiated so one star outweighs two average players, the way real negotiations go.</li>
+      <li><strong>Search.</strong> The trade finder tries 1-for-1, 2-for-1, 1-for-2 and 2-for-2 trades among each team's most valuable players.
+        It keeps trades where your lineup gains, theirs does not lose, the other manager gives up no more than 15% of market value, and you
+        give up no more than 40%. Results are ranked by the smaller of the two lineup gains, with at most two ideas per partner so the list
+        covers the league.</li>
     </ol>
 
     <h2 id="validation">Validation vs ESPN</h2>
@@ -179,6 +185,9 @@
         <dt>Starter edge</dt><dd>Average rostered starter's ROS points minus replacement level, per position.</dd>
         <dt>Scarcity index</dt><dd>Starter edge relative to the average across positions. Above 1 means starters there are harder to replace.</dd>
         <dt>Value balance</dt><dd>VOR received minus VOR sent in a trade. Positive means you get more value on paper.</dd>
+        <dt>Market value</dt><dd>How managers are likely to value a player: draft position, points per game so far, and rest-of-season outlook, blended.</dd>
+        <dt>Their view / your view</dt><dd>A trade in market-value terms for each side: "Fair" within 15%, "Wins" when that side receives more, "Pays" when it gives more.</dd>
+        <dt>ADP</dt><dd>Average draft position across ESPN leagues this season.</dd>
         <dt>Your gain / their gain</dt><dd>Change in each team's ROS starter points from a trade, after roster-size moves and waiver pickups.</dd>
         <dt>Waiver move</dt><dd>A free-agent add and roster drop that raises your ROS starter points.</dd>
         <dt>Implied team total</dt><dd>Points a team is expected to score from the betting spread and over/under.</dd>

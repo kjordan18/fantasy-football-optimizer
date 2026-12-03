@@ -34,6 +34,7 @@ import numpy as np
 import pandas as pd
 
 from trade.lineup import best_lineup, eligibility_matrix, starting_slots
+from trade.market import market_balance
 
 MIN_MEANINGFUL_GAIN = 1.0     # ROS lineup points; smaller changes count as "about even"
 
@@ -96,6 +97,7 @@ class LeagueModel:
             self.roster_limit[tid] = max(league_size, active) if league_size else active
         self._cache = {}
         self._compute_scarcity()
+        self.market = None          # optional {pid: market value}, see trade/market.py
 
     # ------------------------------------------------------------------ core
     def lineup_value(self, ids):
@@ -373,12 +375,21 @@ class LeagueModel:
         return {"headline": headline, "fairness": fair}
 
     def find_trades(self, my_team, partner=None, top_n=6, max_size=2, min_my_gain=MIN_MEANINGFUL_GAIN,
-                    their_tolerance=0.0, include_k_dst=False, progress=None):
+                    their_tolerance=0.0, include_k_dst=False, progress=None,
+                    max_overpay=0.15, max_giveaway=0.4, per_partner=None, per_player=None):
         """Search 1-for-1, 2-for-1, 1-for-2 (and 2-for-2) trades that raise my lineup.
 
         Keeps trades where my ROS lineup gain >= min_my_gain and the partner's
         change >= -their_tolerance. Sorted by the smaller of the two gains first
         (the trades most likely to be accepted), then by my gain.
+
+        With self.market set (trade/market.py), also drops trades where the
+        partner gives up more than `max_overpay` (share) of market value: trades
+        the lineup math likes but the other manager would see as a ripoff. It
+        also drops trades where you give up more than `max_giveaway` of yours,
+        since you could ask for more in return.
+        per_partner / per_player cap how often one partner or one player you
+        would get shows up, so the list covers more of the league.
         """
         my_team = int(my_team)
         partners = [int(partner)] if partner is not None else [t for t in self.rosters if t != my_team]
@@ -408,6 +419,14 @@ class LeagueModel:
                         da, db = res["a"]["delta"], res["b"]["delta"]
                         if da < min_my_gain or db < -their_tolerance:
                             continue
+                        market = {}
+                        if self.market:
+                            their_view = market_balance(self.market, gets=send, sends=get)
+                            your_view = market_balance(self.market, gets=get, sends=send)
+                            if their_view < -max_overpay or your_view < -max_giveaway:
+                                continue
+                            market = {"their_market_view": round(their_view, 3),
+                                      "your_market_view": round(your_view, 3)}
                         rows.append({
                             "partner": self.team_names.get(tid, str(tid)),
                             "partner_id": tid,
@@ -419,12 +438,26 @@ class LeagueModel:
                             "you_drop": ", ".join(self.info.loc[res["a"]["dropped"], "name"]) if res["a"]["dropped"] else "",
                             "you_add": ", ".join(self.info.loc[res["a"]["added"], "name"]) if res["a"]["added"] else "",
                             "send_ids": list(send), "get_ids": list(get),
+                            **market,
                         })
         out = pd.DataFrame(rows)
         if out.empty:
             return out
         out["mutual"] = out[["your_gain", "their_gain"]].min(axis=1)
-        return out.sort_values(["mutual", "your_gain"], ascending=False).reset_index(drop=True)
+        out = out.sort_values(["mutual", "your_gain"], ascending=False).reset_index(drop=True)
+        if per_partner or per_player:
+            keep, partners, players = [], {}, {}
+            for i, row in out.iterrows():
+                if per_partner and partners.get(row["partner_id"], 0) >= per_partner:
+                    continue
+                if per_player and any(players.get(p, 0) >= per_player for p in row["get_ids"] + row["send_ids"]):
+                    continue
+                keep.append(i)
+                partners[row["partner_id"]] = partners.get(row["partner_id"], 0) + 1
+                for p in row["get_ids"] + row["send_ids"]:
+                    players[p] = players.get(p, 0) + 1
+            out = out.loc[keep].reset_index(drop=True)
+        return out
 
     def power_rankings(self):
         rows = []
