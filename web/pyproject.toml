@@ -1,0 +1,8 @@
+[project]
+name = "fantasy-football-optimizer-web"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["espn_api>=0.45", "numpy", "pandas", "scipy"]
+
+[tool.vercel]
+entrypoint = "app:app"

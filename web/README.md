@@ -17,7 +17,7 @@ for a serverless request. So the work is split in two:
 | Where | What | When |
 |---|---|---|
 | Your PC | `export_web_data.py` runs **our** model for the ~700 most-owned players, every remaining week, and saves points per scoring channel to `ffweb/data/projections.json` | weekly (step 14 of `run_all.py`) |
-| Vercel | `api/analyze.py` and `api/trade.py` pull the visitor's league from ESPN, re-score the channels with that league's rules (`ffweb/scoring.py`), then run the same `LeagueModel` the Streamlit app uses | every visit, a few seconds |
+| Vercel | `app.py` (one WSGI app: `POST /api/analyze`, `POST /api/trade`) pulls the visitor's league from ESPN, re-score the channels with that league's rules (`ffweb/scoring.py`), then run the same `LeagueModel` the Streamlit app uses | every visit, a few seconds |
 
 `trade/` in this folder is a generated copy of the project's `trade/engine.py`
 and `trade/lineup.py` (the export refreshes it), so both apps share one trade engine.
@@ -28,6 +28,7 @@ ESPN projections are never used; ESPN only supplies league data.
 ```bash
 pip install -r web/requirements.txt
 python web/dev_server.py        # http://localhost:8000
+python web/dev_server.py --use-my-login   # private league: uses the cookies in your .env
 ```
 
 ## Weekly update
@@ -43,7 +44,7 @@ Vercel redeploys on every push to the main branch.
 
 1. Import the GitHub repo at [vercel.com/new](https://vercel.com/new).
 2. Set **Root Directory** to `web`. Framework preset: **Other**. No build command.
-3. Deploy. The functions use Python 3.12 and `web/requirements.txt`.
+3. Deploy. `pyproject.toml` points Vercel at `app:app`; the page itself is in `public/`.
 
 ## Privacy
 
