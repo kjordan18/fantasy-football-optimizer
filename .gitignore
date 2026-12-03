@@ -1,0 +1,40 @@
+# Secrets and personal league settings
+.env
+.env.*
+!.env.example
+
+# Data pulled from your ESPN league (league ID, roster, other teams' names)
+league_config.json
+league_scoring_settings.csv
+my_roster.csv
+
+# Saved models and downloaded data
+model_cache/
+matchup/cache/
+weather/cache/
+*.pkl
+*.parquet
+
+# Generated outputs (re-created by every run)
+*.csv
+matchup/output/
+trade/output/
+benchmark/
+weather/output/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Vercel CLI link folder
+.vercel/

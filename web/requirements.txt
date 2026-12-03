@@ -1,0 +1,4 @@
+espn_api>=0.45
+numpy
+pandas
+scipy

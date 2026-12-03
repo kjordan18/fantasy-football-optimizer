@@ -1,0 +1,8 @@
+nflreadpy
+pandas
+numpy
+scikit-learn
+scipy
+pyarrow
+espn_api
+streamlit

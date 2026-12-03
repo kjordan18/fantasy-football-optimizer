@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fantasy Football Model: lineups, waivers and trades for your ESPN league</title>
+  <meta name="description" content="Paste your ESPN fantasy football league link and get an optimized lineup, waiver pickups, power rankings and a trade simulator, powered by a custom projection model.">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <h1>Fantasy Football Model</h1>
+      <p class="lede">Weekly projections from a custom machine-learning model, re-scored with your ESPN league's rules.
+        Get your best lineup, waiver moves, rest-of-season power rankings and a trade simulator.</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <form id="league-form" class="card form" autocomplete="off">
+      <label for="league-url">ESPN league link</label>
+      <div class="row">
+        <input id="league-url" name="league_url" type="text" required
+               placeholder="https://fantasy.espn.com/football/team?leagueId=123456&teamId=1">
+        <button id="go" type="submit">Analyze my league</button>
+      </div>
+      <p class="hint">Open your league on fantasy.espn.com and copy the address bar. A team page link (with <code>teamId=</code>) picks your team automatically.</p>
+      <details id="private">
+        <summary>Private league?</summary>
+        <p class="hint">Private leagues need two login cookies from your browser. On fantasy.espn.com, press F12, then go to
+          Application, Cookies, https://fantasy.espn.com, and copy <code>espn_s2</code> and <code>SWID</code>.
+          They are sent to ESPN for this request only, are never stored, and expire when you sign out of ESPN.</p>
+        <div class="grid2">
+          <div><label for="espn-s2">espn_s2</label><input id="espn-s2" type="password" spellcheck="false"></div>
+          <div><label for="swid">SWID</label><input id="swid" type="password" spellcheck="false" placeholder="{XXXXXXXX-XXXX-...}"></div>
+        </div>
+      </details>
+      <div id="status" class="status" role="status" aria-live="polite"></div>
+    </form>
+
+    <section id="results" hidden>
+      <div class="league-bar card">
+        <div>
+          <h2 id="league-name"></h2>
+          <p class="hint" id="league-meta"></p>
+        </div>
+        <div class="team-pick">
+          <label for="my-team">Your team</label>
+          <select id="my-team"></select>
+        </div>
+      </div>
+
+      <nav class="tabs" role="tablist">
+        <button role="tab" data-tab="team" aria-selected="true">My team</button>
+        <button role="tab" data-tab="trades">Trade ideas</button>
+        <button role="tab" data-tab="sim">Trade simulator</button>
+        <button role="tab" data-tab="rank">Power rankings</button>
+        <button role="tab" data-tab="players">Players</button>
+        <button role="tab" data-tab="about">About the model</button>
+      </nav>
+
+      <div class="panel" data-panel="team"></div>
+      <div class="panel" data-panel="trades" hidden></div>
+      <div class="panel" data-panel="sim" hidden></div>
+      <div class="panel" data-panel="rank" hidden></div>
+      <div class="panel" data-panel="players" hidden></div>
+      <div class="panel" data-panel="about" hidden></div>
+    </section>
+
+    <section id="intro" class="card intro">
+      <h2>How it works</h2>
+      <ol>
+        <li><strong>Our projections.</strong> Gradient-boosting models trained on NFL play-by-play since 2018 project every
+          scoring channel separately (passing yards, receiving TDs, sacks, field goals...), then adjust for Vegas lines,
+          usage changes when teammates are out, opponent unit strength, rest, travel and the weather forecast.</li>
+        <li><strong>Your scoring.</strong> Each channel is re-scored with your league's ESPN settings, so PPR, 6-point passing TDs or
+          custom D/ST tiers are handled.</li>
+        <li><strong>Your league.</strong> Rosters, lineup slots and the free-agent pool come straight from ESPN. Every team's best lineup
+          is solved for each remaining week, and trades are scored by how much they move both starting lineups.</li>
+      </ol>
+    </section>
+  </main>
+
+  <footer class="wrap foot">
+    <p>Built by Kevin Jordan. Projections are our own model; ESPN is used only for league data.
+      Not affiliated with ESPN. <a href="https://github.com/kjordan18" rel="noopener">GitHub</a></p>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
