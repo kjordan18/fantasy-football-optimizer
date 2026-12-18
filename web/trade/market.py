@@ -25,6 +25,8 @@ import pandas as pd
 WEIGHTS = {"draft": 0.35, "production": 0.35, "outlook": 0.30}
 STAR_CURVE = 0.9            # higher = stars dominate more
 UNDRAFTED_PICK = 250        # pick number assumed for players nobody drafted
+PICK_OFFSET = 12            # ~one round: pick 1 vs 2 shouldn't differ as much as pick 1 vs 13
+Z_CAP = 3.0                 # no single signal can make one player an outlier by itself
 REPLACEMENT_RANK = {"QB": 14, "RB": 30, "WR": 36, "TE": 14, "K": 12, "D/ST": 12}
 
 
@@ -55,7 +57,7 @@ def market_values(info, draft_pick=None, adp=None, ppg=None, weights=WEIGHTS):
 
     picks = pd.Series({p: pick(p) for p in pids}, dtype=float)
     if picks.notna().sum() >= 10:
-        signals["draft"] = -np.log(picks.fillna(UNDRAFTED_PICK).clip(lower=1.0))
+        signals["draft"] = -np.log(picks.fillna(UNDRAFTED_PICK).clip(lower=1.0) + PICK_OFFSET)
 
     if ppg:
         points = pd.Series({p: ppg.get(p) for p in pids}, dtype=float)
@@ -71,7 +73,7 @@ def market_values(info, draft_pick=None, adp=None, ppg=None, weights=WEIGHTS):
     signals["outlook"] = info["vor"].astype(float)
 
     total = sum(weights[k] for k in signals)
-    score = sum(weights[k] / total * _z(v.reindex(pids)) for k, v in signals.items())
+    score = sum(weights[k] / total * _z(v.reindex(pids)).clip(-Z_CAP, Z_CAP) for k, v in signals.items())
     value = np.exp(STAR_CURVE * score.fillna(score.min()))
     return {p: round(float(v), 3) for p, v in value.items()}, sorted(signals)
 
