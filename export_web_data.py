@@ -53,6 +53,39 @@ def log(message):
     print(f"[export] {message}", flush=True)
 
 
+ADP_URL = "https://fantasyfootballcalculator.com/api/v1/adp/half-ppr?teams=12&year={season}&position=all"
+ADP_POSITIONS = {"QB": "QB", "RB": "RB", "WR": "WR", "TE": "TE", "PK": "K", "DEF": "D/ST"}
+
+
+def _name_key(name):
+    import re
+    name = re.sub(r"[.'\-]", "", str(name).lower())
+    name = re.sub(r"\b(jr|sr|ii|iii|iv|v)\b", "", name)
+    return " ".join(name.split())
+
+
+def fetch_adp(season):
+    """Preseason ADP from Fantasy Football Calculator, keyed by (name, position).
+    ESPN's own averageDraftPosition field is a placeholder (170 for everyone)."""
+    try:
+        response = requests.get(ADP_URL.format(season=season), timeout=30)
+        response.raise_for_status()
+        players = response.json().get("players", [])
+    except Exception as exc:  # ADP is a nice-to-have: market value falls back to league draft + stats
+        log(f"ADP unavailable ({exc}); continuing without it")
+        return {}
+    out = {}
+    for player in players:
+        position = ADP_POSITIONS.get(player.get("position"))
+        if position == "D/ST":  # FFC names defenses by city; match them on team abbreviation
+            team = {"WAS": "WSH"}.get(player.get("team"), player.get("team"))
+            out[(team, position)] = player["adp"]
+        elif position:
+            out[(_name_key(player["name"]), position)] = player["adp"]
+    log(f"ADP: {len(out)} players from Fantasy Football Calculator")
+    return out
+
+
 def fetch_player_pool(season, week, size=POOL_SIZE):
     """Most-owned fantasy players from ESPN's public player list (no login needed)."""
     from espn_api.football.constant import POSITION_MAP, PRO_TEAM_MAP
@@ -78,7 +111,7 @@ def fetch_player_pool(season, week, size=POOL_SIZE):
             "eligible_slots": "|".join(str(POSITION_MAP.get(s, "")) for s in player.get("eligibleSlots", [])),
             "injury_status": player.get("injuryStatus") or "ACTIVE",
             "percent_owned": float((player.get("ownership") or {}).get("percentOwned") or 0.0),
-            "adp": (player.get("ownership") or {}).get("averageDraftPosition"),
+            "adp": None,
             "fantasy_team_id": 0,
             "fantasy_team": "",
         })
@@ -87,6 +120,12 @@ def fetch_player_pool(season, week, size=POOL_SIZE):
     top = pool.head(size)
     dst = pool[pool["position"] == "D/ST"]
     pool = pd.concat([top, dst]).drop_duplicates("espn_id").reset_index(drop=True)
+    adp = fetch_adp(season)
+    def lookup(row):
+        if row["position"] == "D/ST":
+            return adp.get((row["pro_team"], "D/ST"))
+        return adp.get((_name_key(row["name"]), row["position"]))
+    pool["adp"] = pool.apply(lookup, axis=1)
     log(f"player pool: {len(pool)} players "
         f"({', '.join(f'{p} {n}' for p, n in pool['position'].value_counts().items())})")
     return pool

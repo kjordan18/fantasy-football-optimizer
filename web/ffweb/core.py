@@ -32,6 +32,7 @@ DATA_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "pr
 FREE_AGENTS_PER_POSITION = 40
 POSITIONS = ("QB", "RB", "WR", "TE", "K", "D/ST")
 CACHE_SECONDS = 15 * 60
+DEMO_TEAM = 3                    # demo opens on a team with a typical set of trade ideas
 TRADE_SEARCH_PER_TEAM = 6          # best players per side considered by the trade finder
 
 _DATA = None
@@ -338,7 +339,7 @@ def _any_weeks(data):
 def league_model(payload):
     data = projections()
     if payload.get("demo"):
-        team_id = int(payload.get("team_id") or 1)
+        team_id = int(payload.get("team_id") or DEMO_TEAM)
         key = f"demo|{team_id}|{data['generated_at']}"
         hit = _CACHE.get(key)
         if hit and time.time() - hit["at"] < CACHE_SECONDS:
