@@ -397,7 +397,9 @@ def _player(model, pid, nxt=None):
     out = {"id": pid, "mkt": round(float((model.market or {}).get(pid, 0.0)), 2), "name": info["name"], "pos": info["position"], "team": info["nfl_team"],
            "status": str(info.get("injury_status") or ""), "ros": round(float(model.ros[pid]), 1),
            "vor": round(float(model.vor.get(pid, 0.0)), 1), "next": round(float(model.points[pid][0]), 1),
-           "opp": str(model.opponents.loc[pid].iloc[0]) if len(model.weeks) else ""}
+           "opp": str(model.opponents.loc[pid].iloc[0]) if len(model.weeks) else "",
+           "wk": [round(float(x), 1) for x in model.points[pid]],
+           "wk_opp": [str(x) for x in model.opponents.loc[pid]]}
     if nxt is not None:
         extra = nxt.get(pid, {})
         out.update({"floor": extra.get("floor"), "ceil": extra.get("ceil"), "why": extra.get("why", "")})
@@ -544,7 +546,7 @@ def analyze(payload):
         "market_signals": snapshot.get("market_signals", []),
         "rosters": {str(tid): [_player(model, p) for p in sorted(ids, key=lambda p: -model.ros[p])]
                     for tid, ids in model.rosters.items()},
-        "free_agents": sorted((_player(model, p, nxt) for p in model.free_agents), key=lambda r: -r["ros"])[:150],
+        "free_agents": sorted((_player(model, p, nxt) for p in model.free_agents), key=lambda r: -r["ros"]),
     }
     if me is not None and me in model.rosters:
         mine = model.rosters[me]

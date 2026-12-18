@@ -137,6 +137,8 @@
       ${bestAvailable()}
       ${missing}`;
     renderWeek(state.week ?? 0);
+    const link = $("#to-players");
+    if (link) link.addEventListener("click", (e) => { e.preventDefault(); showTab("players"); });
   }
 
   // ---------------------------------------------------------- week by week
@@ -222,14 +224,15 @@
       fas.filter((f) => f.pos === pos).sort((a, b) => b.ros - a.ros).slice(0, 3).forEach((f) => rows.push(f));
     }
     const wk = state.data.league.weeks[0];
-    return table([
+    return `${table([
       { label: "Player", get: playerCell, html: true },
       { label: "Pos", get: (r) => posTag(r.pos), html: true },
       { label: "Team", get: (r) => r.team },
-      { label: `Wk ${wk}`, n: true, get: (r) => num(r.next) },
+      ...weekCols(),
       { label: "Rest of season", n: true, get: (r) => num(r.ros) },
       { label: "Value over replacement", n: true, get: (r) => num(r.vor) },
-    ], rows);
+    ], rows)}
+    <p class="hint">See every free agent's weekly projections on the <a href="#" id="to-players">Players</a> tab.</p>`;
   }
 
   function rankOf(teamId) {
@@ -355,39 +358,55 @@
       ], d.scarcity)}`;
   }
 
+  // One column per remaining week (opponent shown on hover)
+  function weekCols(r0) {
+    return state.data.league.weeks.map((w, i) => ({
+      label: `Wk ${w}`, n: true,
+      get: (r) => `<span title="${esc((r.wk_opp || [])[i] ? "vs " + r.wk_opp[i] : "bye / out")}">${num((r.wk || [])[i])}</span>`, html: true,
+    }));
+  }
+
   function renderPlayers() {
     const p = $('[data-panel="players"]');
     const d = state.data;
     const all = [];
     for (const [tid, roster] of Object.entries(d.rosters)) roster.forEach((r) => all.push({ ...r, owner: teamName(tid) }));
     d.free_agents.forEach((r) => all.push({ ...r, owner: "Free agent" }));
-    all.sort((a, b) => b.ros - a.ros);
+    const weeks = d.league.weeks;
     p.innerHTML = `
+      <p class="hint">Our projection for every player in the league and the free-agent pool, each remaining week. Hover a number for the opponent.
+        Click a week to sort by it.</p>
       <div class="filter">
         <input id="pf-q" type="search" placeholder="Search players">
         <select id="pf-pos"><option value="">All positions</option>${["QB", "RB", "WR", "TE", "K", "D/ST"].map((x) => `<option>${x}</option>`).join("")}</select>
-        <select id="pf-own"><option value="">Everyone</option><option value="fa">Free agents</option><option value="rostered">Rostered</option></select>
+        <select id="pf-own"><option value="fa">Free agents</option><option value="">Everyone</option><option value="rostered">Rostered</option></select>
+        <select id="pf-sort"><option value="ros">Sort: rest of season</option>${weeks.map((w, i) => `<option value="${i}">Sort: week ${w}</option>`).join("")}</select>
       </div>
       <div id="pf-out"></div>`;
-    const wk = d.league.weeks[0];
     const draw = () => {
       const q = $("#pf-q").value.trim().toLowerCase();
       const pos = $("#pf-pos").value;
       const own = $("#pf-own").value;
+      const sort = $("#pf-sort").value;
+      const key = (r) => (sort === "ros" ? r.ros : (r.wk || [])[Number(sort)] ?? 0);
       const rows = all.filter((r) => (!q || r.name.toLowerCase().includes(q)) && (!pos || r.pos === pos) &&
-        (!own || (own === "fa") === (r.owner === "Free agent"))).slice(0, 200);
+        (!own || (own === "fa") === (r.owner === "Free agent"))).sort((a, b) => key(b) - key(a)).slice(0, 250);
       $("#pf-out").innerHTML = table([
         { label: "Player", get: playerCell, html: true },
         { label: "Pos", get: (r) => posTag(r.pos), html: true },
         { label: "NFL", get: (r) => r.team },
         { label: "Fantasy team", get: (r) => r.owner },
-        { label: `Wk ${wk}`, n: true, get: (r) => num(r.next) },
-        { label: "Rest of season", n: true, get: (r) => num(r.ros) },
-        { label: "Value over repl.", n: true, get: (r) => num(r.vor) },
-        { label: "Market value", n: true, get: (r) => num(r.mkt, 2) },
+        ...weekCols(),
+        { label: "ROS", n: true, get: (r) => num(r.ros) },
+        { label: "VOR", n: true, get: (r) => num(r.vor) },
       ], rows);
+      $("#pf-out").querySelectorAll("th").forEach((th, idx) => {
+        const wi = idx - 4;
+        if (wi >= 0 && wi < weeks.length) { th.style.cursor = "pointer"; th.addEventListener("click", () => { $("#pf-sort").value = String(wi); draw(); }); }
+        if (wi === weeks.length) { th.style.cursor = "pointer"; th.addEventListener("click", () => { $("#pf-sort").value = "ros"; draw(); }); }
+      });
     };
-    ["#pf-q", "#pf-pos", "#pf-own"].forEach((s) => $(s).addEventListener("input", draw));
+    ["#pf-q", "#pf-pos", "#pf-own", "#pf-sort"].forEach((sel) => $(sel).addEventListener("input", draw));
     draw();
   }
 
