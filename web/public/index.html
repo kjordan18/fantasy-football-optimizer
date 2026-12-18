@@ -33,15 +33,31 @@
       <label for="league-url">Or analyze your own ESPN league</label>
       <div class="row">
         <input id="league-url" name="league_url" type="text" required
-               placeholder="https://fantasy.espn.com/football/team?leagueId=123456&teamId=1">
+               placeholder="League link or league ID, e.g. 123456">
         <button id="go" type="submit">Analyze my league</button>
       </div>
-      <p class="hint">Open your league on fantasy.espn.com and copy the address bar. A team page link (with <code>teamId=</code>) picks your team automatically.</p>
+      <p class="hint">Paste your league link from fantasy.espn.com, or just the league ID number. A team page link (with <code>teamId=</code>) picks your team automatically; otherwise pick it from the menu after loading.</p>
+      <details id="mobile">
+        <summary>On your phone?</summary>
+        <p class="hint">The ESPN Fantasy app hides the league link, so get the league ID one of these ways:</p>
+        <ol class="hint steps">
+          <li><strong>Share link from the app.</strong> Open your league, then look for <em>Invite</em> or <em>Share</em> on the League tab or in the league menu
+            (its spot varies by app version). Copy the link and paste the whole thing here; the page finds <code>leagueId</code> in it.</li>
+          <li><strong>Mobile browser.</strong> Open <code>fantasy.espn.com</code> in Safari or Chrome (not the app), sign in and tap your league.
+            Copy the address bar, or just the number after <code>leagueId=</code>. If it keeps opening the app, long-press the link and choose
+            "Open in new tab", or request the desktop site.</li>
+          <li><strong>Ask your league manager</strong> for the league ID; anyone in the league can find it on a computer.</li>
+        </ol>
+        <p class="hint"><strong>Private league?</strong> Phones can't show the <code>espn_s2</code> / <code>SWID</code> login cookies, so on mobile you have two options:
+          your league manager turns on <em>Make League Viewable to Public</em> (ESPN website: League, Settings, Basic Settings; it only lets people with the link
+          view league pages, it doesn't let anyone join), or copy the cookies once on a computer (steps under "Private league?").</p>
+      </details>
       <details id="private">
         <summary>Private league?</summary>
         <p class="hint">Private leagues need two login cookies from your browser. On fantasy.espn.com, press F12, then go to
           Application, Cookies, https://fantasy.espn.com, and copy <code>espn_s2</code> and <code>SWID</code>.
-          They are sent to ESPN for this request only, are never stored, and expire when you sign out of ESPN.</p>
+          They are sent to ESPN for this request only, are never stored, and expire when you sign out of ESPN.
+          No computer handy? Ask your league manager to turn on <em>Make League Viewable to Public</em> in the league's Basic Settings, and leave these blank.</p>
         <div class="grid2">
           <div><label for="espn-s2">espn_s2</label><input id="espn-s2" type="password" spellcheck="false"></div>
           <div><label for="swid">SWID</label><input id="swid" type="password" spellcheck="false" placeholder="{XXXXXXXX-XXXX-...}"></div>

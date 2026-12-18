@@ -29,6 +29,9 @@
     return data;
   }
 
+  // Remember which league this device loaded last; open "On your phone?" by default on small screens
+  if (window.matchMedia("(max-width: 720px)").matches && !urlInput.value) $("#mobile").open = true;
+
   async function analyze(teamId, demo = state.payload?.demo && teamId !== undefined) {
     const payload = demo ? { demo: true } : {
       league_url: urlInput.value.trim(),

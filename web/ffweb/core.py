@@ -16,6 +16,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import time
 from urllib.parse import parse_qs, urlparse
 
@@ -45,19 +46,18 @@ class UserError(Exception):
 # Inputs
 # --------------------------------------------------------------------------
 def parse_league_url(url):
+    """League ID (and season / team when present) from a league link, an ESPN app share text, or a bare ID."""
     text = (url or "").strip()
     if text.isdigit():
         return {"league_id": int(text)}
-    query = parse_qs(urlparse(text).query)
-    params = {k.lower(): v[0] for k, v in query.items() if v}
     out = {}
     for key, name in (("leagueid", "league_id"), ("seasonid", "season"), ("teamid", "team_id")):
-        value = str(params.get(key, "")).strip()
-        if value.isdigit():
-            out[name] = int(value)
+        match = re.search(rf"[?&#/]{key}[=/](\d+)", text, flags=re.IGNORECASE)
+        if match:
+            out[name] = int(match.group(1))
     if "league_id" not in out:
-        raise UserError("That doesn't look like an ESPN fantasy football league link. "
-                        "Open your league on fantasy.espn.com and copy the address (it contains leagueId=).")
+        raise UserError("Couldn't find a league ID in that. Paste your league link (it contains leagueId=) "
+                        "or just the league ID number. On a phone, see 'On your phone?' below the box.")
     return out
 
 

@@ -123,3 +123,7 @@ tr.me td { background: var(--chip); font-weight: 600; }
 .benchbox > summary { margin-bottom: 8px; }
 .note { font-size: 0.78rem; }
 @media (max-width: 720px) { .two-col { grid-template-columns: 1fr; } .matchup { grid-template-columns: 1fr; text-align: center; } .matchup .right { text-align: center; } }
+
+.steps { padding-left: 20px; margin: 6px 0; }
+.steps li { margin-bottom: 6px; }
+@media (max-width: 720px) { .row { display: flex; flex-direction: column; } .row button { width: 100%; } input { font-size: 16px; } }
