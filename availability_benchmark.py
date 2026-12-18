@@ -45,11 +45,16 @@ from matchup import teammates  # noqa: E402
 OUT = os.path.join(PROJECT_DIR, "benchmark", "output")
 
 
+TRAIN_PREGAME = "--train-pregame" in sys.argv   # also train on pre-game availability, not hindsight
+
+
 def predictions(base, ctx, season, mode):
     """Walk-forward matchup predictions for one season with the given availability knowledge."""
     saved = dict(teammates.Q_PLAY_PROB), teammates.Q_PLAY_DEFAULT
     try:
-        ctx["pregame_seasons"] = None if mode == "game_day" else [season]
+        test = [] if mode == "game_day" else [season]
+        train = list(range(eb.FIRST_SEASON, season)) if TRAIN_PREGAME else []
+        ctx["pregame_seasons"] = (train + test) or None
         if mode == "friday":                       # Questionable = playing
             teammates.Q_PLAY_PROB.update({k: 1.0 for k in teammates.Q_PLAY_PROB})
             teammates.Q_PLAY_DEFAULT = 1.0
@@ -136,8 +141,8 @@ def main():
         if "team" in frame else pd.Series(False, index=frame.index)
     if affected.any():
         table.loc["Teammates of a late scratch"] = summarize(frame[affected]).round(3)
-    table.to_csv(os.path.join(OUT, "availability_benchmark.csv"))
-    frame.to_csv(os.path.join(OUT, "availability_benchmark_player_weeks.csv"), index=False)
+    table.to_csv(os.path.join(OUT, "availability_benchmark" + ("_train_pregame" if TRAIN_PREGAME else "") + ".csv"))
+    frame.to_csv(os.path.join(OUT, "availability_benchmark" + ("_train_pregame" if TRAIN_PREGAME else "") + "_player_weeks.csv"), index=False)
     pd.set_option("display.width", 200)
     print(table)
 
