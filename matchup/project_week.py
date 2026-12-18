@@ -259,11 +259,14 @@ def project_week(season, week, roster=None, ctx=None, base=None, verbose=True, r
     history = history[history["position"].isin(["QB", "RB", "WR", "TE", "K"])]
     from matchup import situations
     sit_selection = situations.load_selection() or {}
+    from matchup import form
+    form_selection = form.load_selection()
     model_path = os.path.join(CACHE_DIR, f"matchup_models_{season}_wk{week}.pkl")
     bundles = None
     if not retrain and os.path.exists(model_path) and time.time() - os.path.getmtime(model_path) < 24 * 3600:
         stored = pd.read_pickle(model_path)
-        if stored.get("selected") == selected and stored.get("situations") == sit_selection.get("groups"):
+        if (stored.get("selected") == selected and stored.get("situations") == sit_selection.get("groups")
+                and stored.get("form") == form_selection):
             bundles = stored["bundles"]
             say("    using models trained earlier today (pass retrain=True to refit)")
     if bundles is None:
@@ -274,11 +277,18 @@ def project_week(season, week, roster=None, ctx=None, base=None, verbose=True, r
             pos_train = train[train["position"] == position]
             keep = list(keep) + (["availability"] if groups.get("availability") and "availability" not in keep else [])
             keep += situations.extra_groups(position, groups, sit_selection)
+            keep += form.extra_groups(position, groups, form_selection)
             cols = base_feature_columns(pos_train, position) + [c for g in keep for c in groups[g]]
             say(f"    training {position} channel models ({len(pos_train):,} player-weeks, "
                 f"{len(cols)} features, groups: {', '.join(keep) or 'none'})")
-            bundles[position] = fit_channels(pos_train, wpm.POSITION_COMPONENTS[position], cols)
-        pd.to_pickle({"selected": selected, "situations": sit_selection.get("groups"), "bundles": bundles}, model_path)
+            targets = wpm.POSITION_COMPONENTS[position]
+            bundles[position] = fit_channels(pos_train, targets, cols)
+            if position in form_selection.get("calibrate", []):
+                bundles[position]["calibrator"] = form.fit_calibrator(
+                    pos_train, targets, cols, season, fit_channels, predict_channels,
+                    form_selection.get("calibration_seasons", 3), say=say)
+        pd.to_pickle({"selected": selected, "situations": sit_selection.get("groups"), "form": form_selection,
+                      "bundles": bundles}, model_path)
 
     # ---- this week's rows
     matched = match_roster(roster, ctx, season)
@@ -298,6 +308,7 @@ def project_week(season, week, roster=None, ctx=None, base=None, verbose=True, r
                 if col in healthy:
                     healthy[col] = 0.0
             preds = predict_channels(bundle, healthy)
+            preds = form.apply_calibration(bundle.get("calibrator"), healthy, preds)
             preds = _situation_rules(preds, subset, healthy, position, bundles, sit_selection)
             for _, (ri, prow) in enumerate(subset.iterrows()):
                 idx = prow["_roster_index"]

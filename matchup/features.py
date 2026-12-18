@@ -14,6 +14,7 @@ Feature groups (column lists in the returned `groups` dict):
   teammates    vacated opportunity, QB quality and changes   (teammates.py)
   units        own and opposing position-group ratings       (unit_ratings.py)
   rest_travel  rest, bye, time zones, prime time             (rest_travel.py)
+  form, named_starter  long-run form and depth-chart starter flags (form.py)
 """
 
 import numpy as np
@@ -193,4 +194,12 @@ def attach_matchup_features(frame, ctx, verbose=False):
         say(f"    situation features skipped: {exc}")
         for g in ("sit_qb", "sit_return", "sit_newteam", "sit_rookie"):
             groups[g] = []
+    # ---- Long-run form + named starter (matchup/form.py)
+    try:
+        from matchup import form
+        out, form_groups = form.attach_form_and_starters(out, ctx)
+        groups.update(form_groups)
+    except Exception as exc:  # optional
+        say(f"    long-run form / named-starter features skipped: {exc}")
+        groups["form"], groups["named_starter"] = [], []
     return out, groups
