@@ -27,9 +27,10 @@ Who's "not playing":
     report, plus anyone whose latest roster status is injured reserve,
     inactive, cut or traded off the team. Before the week's injury report is
     published (Wednesday), only roster status is used.
-  * Questionable players count as partly absent: they play with the
-    probability in Q_PLAY_PROB (measured 2018-2024 by last practice status),
-    so teammates get that share of their opportunity.
+  * Questionable players (final game-status report only) count as partly
+    absent: they play with the chance from matchup/questionable.py (injury
+    type, practice, history, role), so teammates get the rest of their work.
+    Q_PLAY_PROB (by practice status) is the fallback when the model can't run.
   * Game day (gameday.py, after inactives are announced): ESPN's live status
     overrides the report, so a late scratch is fully out and a Questionable
     player who is active is fully in.
@@ -53,6 +54,9 @@ def questionable_play_prob(practice_status):
     return Q_PLAY_PROB.get(key, Q_PLAY_DEFAULT)
 
 
+Q_MODEL = {}      # {(gsis_id, season, week): chance of playing}, filled by matchup.features.build_context
+
+
 def report_status(injuries, season, week):
     """{gsis_id: chance of playing} from that week's final injury report (players on it only)."""
     if injuries is None or injuries.empty:
@@ -64,7 +68,8 @@ def report_status(injuries, season, week):
         if status in ("Out", "Doubtful"):
             out[row.gsis_id] = 0.0
         elif status == "Questionable":
-            out[row.gsis_id] = questionable_play_prob(getattr(row, "practice_status", None))
+            out[row.gsis_id] = Q_MODEL.get((row.gsis_id, season, week),
+                                           questionable_play_prob(getattr(row, "practice_status", None)))
     return out
 QB_PRIOR_DROPBACKS = 150      # shrink QB ratings toward league average
 QB_HALF_LIFE_GAMES = 16

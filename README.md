@@ -122,6 +122,9 @@ python custom_scoring.py --defense-team PIT --season 2026 --week 10 --espn-score
 `python gameday.py --push` re-runs the week with ESPN's live player statuses
 (about 11:45 ET Sunday, after inactives for the early games), so late scratches
 are zeroed and their teammates get the extra work, then pushes the refreshed
-projections to the web app. Before that, Questionable players are projected at
-their chance of playing (38-69% by Friday practice status, measured 2018-2024).
+projections to the web app. Before that, players listed Questionable on the
+final game-status report are projected at their chance of playing, from
+`matchup/questionable.py` (injury type, final practice, weeks on the report,
+record playing through past Questionable tags, snap share; trained on past
+seasons). Mid-week practice tags are not discounted.
 `python availability_benchmark.py` measures what this is worth on past weeks.

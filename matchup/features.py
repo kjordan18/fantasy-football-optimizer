@@ -72,6 +72,14 @@ def build_context(seasons, current_season=DEFAULT_SEASON, verbose=True):
     say("    rating quarterbacks ...")
     starters, latest_qb, lg_qb = teammates.qb_ratings(pbp)
 
+    try:
+        from matchup import questionable
+        teammates.Q_MODEL.clear()
+        teammates.Q_MODEL.update(questionable.all_probabilities(
+            injuries, rosters, snaps, [s for s in seasons if s >= current_season - 2], say=say))
+    except Exception as exc:      # noqa: BLE001  (fall back to practice-status rates)
+        say(f"    ! questionable model unavailable ({exc}); using practice-status rates")
+
     gameday = None
     if os.environ.get("FF_GAMEDAY"):
         from matchup.gameday import gameday_statuses

@@ -359,16 +359,20 @@ def project_week(season, week, roster=None, ctx=None, base=None, verbose=True, r
         if col in output:
             output.loc[out_mask, col] = 0.0
     output.loc[out_mask, "projection_note"] = "out (" + status[out_mask].str.lower() + ")"
-    # Questionable: expected points = chance he plays x points if he plays
-    # (game-day run: inactives are already OUT, so anyone still listed Questionable is active)
-    q_mask = (status == "QUESTIONABLE") & ~out_mask & output["pred_median"].notna() & (not ctx.get("gameday"))
+    # Questionable on the FINAL game-status report: expected points = chance he plays x points.
+    # A mid-week ESPN tag (practice report) is not discounted. Game-day run: inactives are
+    # already OUT, so anyone still listed is active.
+    from matchup import teammates
+    final_q = teammates.report_status(ctx["injuries"], season, week)
+    final_q = {pid: p for pid, p in final_q.items() if 0 < p < 1}
+    pid_col = output.get("player_id", pd.Series(None, index=output.index))
+    q_mask = pid_col.isin(list(final_q)) & ~out_mask & output["pred_median"].notna() & (not ctx.get("gameday"))
+    midweek = (status == "QUESTIONABLE") & ~pid_col.isin(list(final_q)) & ~out_mask
+    output.loc[midweek & (output["projection_note"].fillna("") == ""), "projection_note"] = \
+        "listed questionable mid-week; no discount until the final injury report"
     if q_mask.any():
-        from matchup import teammates
-        inj = ctx["injuries"]
-        inj = inj[(inj["season"] == season) & (inj["week"] == week)] if not inj.empty else inj
-        practice = dict(zip(inj["gsis_id"], inj.get("practice_status", pd.Series(dtype=str)))) if not inj.empty else {}
         for idx in output.index[q_mask]:
-            prob = teammates.questionable_play_prob(practice.get(output.loc[idx, "player_id"]))
+            prob = final_q[output.loc[idx, "player_id"]]
             if_plays = float(output.loc[idx, "pred_median"])
             output.loc[idx, "pred_if_plays"] = round(if_plays, 2)
             output.loc[idx, "pred_median"] = round(if_plays * prob, 2)

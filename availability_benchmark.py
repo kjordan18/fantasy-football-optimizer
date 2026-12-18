@@ -50,7 +50,7 @@ TRAIN_PREGAME = "--train-pregame" in sys.argv   # also train on pre-game availab
 
 def predictions(base, ctx, season, mode):
     """Walk-forward matchup predictions for one season with the given availability knowledge."""
-    saved = dict(teammates.Q_PLAY_PROB), teammates.Q_PLAY_DEFAULT
+    saved = dict(teammates.Q_PLAY_PROB), teammates.Q_PLAY_DEFAULT, dict(teammates.Q_MODEL)
     try:
         test = [] if mode == "game_day" else [season]
         train = list(range(eb.FIRST_SEASON, season)) if TRAIN_PREGAME else []
@@ -58,12 +58,15 @@ def predictions(base, ctx, season, mode):
         if mode == "friday":                       # Questionable = playing
             teammates.Q_PLAY_PROB.update({k: 1.0 for k in teammates.Q_PLAY_PROB})
             teammates.Q_PLAY_DEFAULT = 1.0
+            teammates.Q_MODEL.clear()
         sub = base[base["season"] <= season]
         preds = eb.matchup_model_predictions(sub, ctx, [season])
     finally:
         teammates.Q_PLAY_PROB.clear()
         teammates.Q_PLAY_PROB.update(saved[0])
         teammates.Q_PLAY_DEFAULT = saved[1]
+        teammates.Q_MODEL.clear()
+        teammates.Q_MODEL.update(saved[2])
         ctx["pregame_seasons"] = None
     return preds[["player_id", "season", "week", "matchup_proj"]].rename(columns={"matchup_proj": mode})
 
@@ -95,7 +98,8 @@ def main():
     q = inj[inj["report_status"] == "Questionable"][["gsis_id", "season", "week", "full_name", "position",
                                                       "team", "practice_status"]].drop_duplicates(
         ["gsis_id", "season", "week"])
-    q["p_play"] = q["practice_status"].map(teammates.questionable_play_prob)
+    q["p_play"] = [teammates.Q_MODEL.get((g, s, w), teammates.questionable_play_prob(ps))
+                   for g, s, w, ps in zip(q["gsis_id"], q["season"], q["week"], q["practice_status"])]
 
     played = bench.merge(preds, on=["player_id", "season", "week"], how="inner")
     played = played.merge(q[["gsis_id", "season", "week", "p_play"]].rename(columns={"gsis_id": "player_id"}),
