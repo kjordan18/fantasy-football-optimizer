@@ -17,6 +17,8 @@ Feature groups (column lists in the returned `groups` dict):
   form, named_starter  long-run form and depth-chart starter flags (form.py)
 """
 
+import os
+
 import numpy as np
 import pandas as pd
 
@@ -70,7 +72,13 @@ def build_context(seasons, current_season=DEFAULT_SEASON, verbose=True):
     say("    rating quarterbacks ...")
     starters, latest_qb, lg_qb = teammates.qb_ratings(pbp)
 
+    gameday = None
+    if os.environ.get("FF_GAMEDAY"):
+        from matchup.gameday import gameday_statuses
+        gameday = gameday_statuses(current_season, rosters, say=say)
+
     return {
+        "gameday": gameday,
         "seasons": seasons, "current_season": current_season,
         "schedules": schedules, "games": games, "pbp": pbp, "player_stats": player_stats,
         "snaps": snaps, "rosters": rosters, "opportunity": opportunity, "injuries": injuries,
@@ -80,10 +88,14 @@ def build_context(seasons, current_season=DEFAULT_SEASON, verbose=True):
 
 
 def _future_weeks(ctx, frame):
-    played = ctx["raw_usage"][["season", "week"]].drop_duplicates()
+    """Weeks in frame where at least one team hasn't played yet (e.g. Sunday after Thursday's game)."""
+    played = ctx["raw_usage"][["team", "season", "week"]].dropna().drop_duplicates()
+    played_n = played.groupby(["season", "week"]).size().rename("_played")
+    sched_n = ctx["games"][["team", "season", "week"]].drop_duplicates().groupby(["season", "week"]).size().rename("_teams")
     keys = frame[["season", "week"]].drop_duplicates()
-    merged = keys.merge(played.assign(_p=1), how="left")
-    return merged[merged["_p"].isna()][["season", "week"]].to_numpy().tolist()
+    merged = keys.merge(played_n.reset_index(), how="left").merge(sched_n.reset_index(), how="left")
+    unfinished = merged["_played"].isna() | (merged["_played"] < merged["_teams"].fillna(0))
+    return merged[unfinished][["season", "week"]].to_numpy().tolist()
 
 
 def _projected_starters(ctx, season, week, availability_ids_out):
@@ -143,18 +155,21 @@ def attach_matchup_features(frame, ctx, verbose=False):
             recent = raw[(raw["season"] == season) & (raw["week"] >= week - 3) & (raw["week"] < week)]
             regular_ids = recent[["player_id", "team"]].dropna().drop_duplicates().itertuples(index=False, name=None)
             avail, has_report = teammates.project_availability(
-                ctx["rosters"], ctx["injuries"], season, week, list(regular_ids)
+                ctx["rosters"], ctx["injuries"], season, week, list(regular_ids), gameday=ctx.get("gameday")
             )
             say(f"    week {week}: injury report {'found' if has_report else 'not published yet (using roster status only)'}; "
-                f"{int((avail['playing'] == 0).sum()) if not avail.empty else 0} regulars expected out")
+                f"{int((avail['playing'] == 0).sum()) if not avail.empty else 0} regulars expected out, "
+                f"{int(((avail['playing'] > 0) & (avail['playing'] < 1)).sum()) if not avail.empty else 0} questionable"
+                f"{' (game-day statuses applied)' if ctx.get('gameday') else ''}")
             avail_parts.append(avail)
             out_ids = set(avail.loc[avail["playing"] == 0, "player_id"]) if not avail.empty else set()
             starter_parts.append(_projected_starters(ctx, season, week, out_ids))
         availability = pd.concat(avail_parts, ignore_index=True)
         future_starters = pd.concat(starter_parts, ignore_index=True)
 
+    pregame = (ctx["injuries"], ctx["rosters"], ctx["pregame_seasons"]) if ctx.get("pregame_seasons") else None
     team_abs, absent = teammates.build_team_absences(
-        ctx["raw_usage"], ctx["positions"], ctx["games"], availability
+        ctx["raw_usage"], ctx["positions"], ctx["games"], availability, pregame=pregame
     )
     qb_frame = teammates.qb_features(ctx["qb_starters"], ctx["qb_latest"], ctx["qb_league"], future_starters)
     tm = teammates.teammate_features(out[["player_id", "team", "season", "week"]].drop_duplicates(),

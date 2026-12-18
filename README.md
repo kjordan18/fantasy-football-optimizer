@@ -116,3 +116,12 @@ a trade simulator from this model. `python export_web_data.py` (step 14 of
 python custom_scoring.py --player "Jordan Love" --season 2026 --week 10 --espn-score 18.4
 python custom_scoring.py --defense-team PIT --season 2026 --week 10 --espn-score 7
 ```
+
+## Game day (after inactives)
+
+`python gameday.py --push` re-runs the week with ESPN's live player statuses
+(about 11:45 ET Sunday, after inactives for the early games), so late scratches
+are zeroed and their teammates get the extra work, then pushes the refreshed
+projections to the web app. Before that, Questionable players are projected at
+their chance of playing (38-69% by Friday practice status, measured 2018-2024).
+`python availability_benchmark.py` measures what this is worth on past weeks.

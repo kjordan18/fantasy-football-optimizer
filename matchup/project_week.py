@@ -359,6 +359,22 @@ def project_week(season, week, roster=None, ctx=None, base=None, verbose=True, r
         if col in output:
             output.loc[out_mask, col] = 0.0
     output.loc[out_mask, "projection_note"] = "out (" + status[out_mask].str.lower() + ")"
+    # Questionable: expected points = chance he plays x points if he plays
+    # (game-day run: inactives are already OUT, so anyone still listed Questionable is active)
+    q_mask = (status == "QUESTIONABLE") & ~out_mask & output["pred_median"].notna() & (not ctx.get("gameday"))
+    if q_mask.any():
+        from matchup import teammates
+        inj = ctx["injuries"]
+        inj = inj[(inj["season"] == season) & (inj["week"] == week)] if not inj.empty else inj
+        practice = dict(zip(inj["gsis_id"], inj.get("practice_status", pd.Series(dtype=str)))) if not inj.empty else {}
+        for idx in output.index[q_mask]:
+            prob = teammates.questionable_play_prob(practice.get(output.loc[idx, "player_id"]))
+            if_plays = float(output.loc[idx, "pred_median"])
+            output.loc[idx, "pred_if_plays"] = round(if_plays, 2)
+            output.loc[idx, "pred_median"] = round(if_plays * prob, 2)
+            if "pred_floor" in output:
+                output.loc[idx, "pred_floor"] = 0.0
+            output.loc[idx, "projection_note"] = f"questionable: {prob:.0%} chance to play, {if_plays:.1f} if he plays"
     bye = output["projection_note"] == "bye week"
     output.loc[bye, ["pred_median", "pred_floor", "pred_ceiling"]] = 0.0
 

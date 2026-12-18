@@ -22,11 +22,17 @@ Per player-game:
 games and has a prior-6 share of at least 5%.
 
 Who's "not playing":
-  * Backtests: anyone who logged no offensive snaps that week.
+  * Training: anyone who logged no offensive snaps that week.
   * Next week: players listed Out or Doubtful on that week's NFL injury
     report, plus anyone whose latest roster status is injured reserve,
     inactive, cut or traded off the team. Before the week's injury report is
     published (Wednesday), only roster status is used.
+  * Questionable players count as partly absent: they play with the
+    probability in Q_PLAY_PROB (measured 2018-2024 by last practice status),
+    so teammates get that share of their opportunity.
+  * Game day (gameday.py, after inactives are announced): ESPN's live status
+    overrides the report, so a late scratch is fully out and a Questionable
+    player who is active is fully in.
 """
 
 import numpy as np
@@ -35,6 +41,31 @@ import pandas as pd
 from matchup.common import cached_load
 
 REGULAR_MIN_SHARE = 0.05
+# Share of Questionable QB/RB/WR/TE who played, 2018-2024 regular season, by last practice
+Q_PLAY_PROB = {"Did": 0.38, "Limited": 0.60, "Full": 0.69}
+Q_PLAY_DEFAULT = 0.59
+GAMEDAY_OUT = {"OUT", "INJURY_RESERVE", "SUSPENSION", "DOUBTFUL"}
+
+
+def questionable_play_prob(practice_status):
+    """Chance a player listed Questionable actually plays."""
+    key = str(practice_status or "").split(" ")[0]
+    return Q_PLAY_PROB.get(key, Q_PLAY_DEFAULT)
+
+
+def report_status(injuries, season, week):
+    """{gsis_id: chance of playing} from that week's final injury report (players on it only)."""
+    if injuries is None or injuries.empty:
+        return {}
+    inj = injuries[(injuries["season"] == season) & (injuries["week"] == week)]
+    out = {}
+    for row in inj.itertuples(index=False):
+        status = getattr(row, "report_status", None)
+        if status in ("Out", "Doubtful"):
+            out[row.gsis_id] = 0.0
+        elif status == "Questionable":
+            out[row.gsis_id] = questionable_play_prob(getattr(row, "practice_status", None))
+    return out
 QB_PRIOR_DROPBACKS = 150      # shrink QB ratings toward league average
 QB_HALF_LIFE_GAMES = 16
 
@@ -66,12 +97,16 @@ def _team_game_order(schedule_games):
     return order
 
 
-def build_team_absences(raw_usage, positions, schedule_games, availability=None):
+def build_team_absences(raw_usage, positions, schedule_games, availability=None, pregame=None):
     """
     Vacated opportunity per team-week.
 
     availability (optional): frame of player_id, season, week, team, playing
-    (0/1) for weeks not yet played. For played weeks, playing = logged snaps.
+    (0 to 1, the chance he plays) for weeks not yet played. For played weeks,
+    playing = logged snaps.
+    pregame (optional): (injuries, rosters, seasons). For played weeks in those
+    seasons, ignore who actually played and use only what was known before
+    kickoff (injury report + IR/cut roster status), like a live projection.
     """
     use = _player_share_history(raw_usage, positions)
     order = _team_game_order(schedule_games)
@@ -118,7 +153,13 @@ def build_team_absences(raw_usage, positions, schedule_games, availability=None)
     candidates["playing"] = np.where(
         candidates["playing"].notna(), candidates["playing"], np.where(is_future, 1, 0)
     )
-    absent = candidates[candidates["playing"] == 0]
+    if pregame is not None:
+        candidates = _pregame_status(candidates, *pregame)
+    # partly absent players (Questionable) vacate their share times the chance they sit
+    absent = candidates[candidates["playing"] < 1].copy()
+    miss = 1.0 - absent["playing"].astype(float)
+    for col in ("target_share_p6", "carry_share_p6", "air_yards_share_p6"):
+        absent[col] = absent[col] * miss
 
     def vacated(frame, col, name):
         return frame.groupby(["team", "season", "week"])[col].sum().rename(name)
@@ -193,16 +234,38 @@ def qb_features(starters, latest_rating, league_avg, future_starters=None):
     return games[["team", "season", "week", "qb_id", "tm_qb_rating", "tm_qb_change", "tm_qb_rating_vs_usual"]]
 
 
-def project_availability(rosters, injuries, season, week, regular_ids):
+def _pregame_status(candidates, injuries, rosters, seasons):
+    """Replace hindsight (who logged snaps) with what was known before kickoff, for these seasons."""
+    seasons = set(seasons)
+    mask = candidates["season"].isin(seasons)
+    if not mask.any():
+        return candidates
+    sub = candidates[mask]
+    ros = rosters[rosters["season"].isin(seasons)][["gsis_id", "season", "week", "status"]]
+    # IR / cut / retired etc. are announced before game day; INA (game-day inactive) is not
+    long_out = set(map(tuple, ros[ros["status"].isin(["RES", "CUT", "RET", "EXE", "SUS"])]
+                       [["gsis_id", "season", "week"]].to_numpy()))
+    probs = {}
+    for season, week in sub[["season", "week"]].drop_duplicates().itertuples(index=False):
+        for pid, prob in report_status(injuries, season, week).items():
+            probs[(pid, season, week)] = prob
+    keys = list(zip(sub["player_id"], sub["season"], sub["week"]))
+    playing = np.array([0.0 if k in long_out else probs.get(k, 1.0) for k in keys])
+    candidates = candidates.copy()
+    candidates.loc[mask, "playing"] = playing
+    return candidates
+
+
+def project_availability(rosters, injuries, season, week, regular_ids, gameday=None):
     """
     Expected availability for an unplayed week: Out/Doubtful on the injury
-    report, or IR/inactive/cut/traded on the latest roster -> not playing.
+    report, or IR/inactive/cut/traded on the latest roster -> not playing;
+    Questionable -> the chance he plays. gameday: {gsis_id: ESPN status} from
+    game-day statuses, which override the report.
     """
     rows = []
-    inj = injuries[(injuries["season"] == season) & (injuries["week"] == week)] if not injuries.empty else injuries
-    out_ids = set()
-    if inj is not None and not inj.empty:
-        out_ids = set(inj[inj["report_status"].isin(["Out", "Doubtful"])]["gsis_id"].dropna())
+    probs = report_status(injuries, season, week)
+    out_ids = {pid for pid, prob in probs.items() if prob == 0.0}
     ros = rosters[rosters["season"] == season]
     if not ros.empty:
         latest_week = ros["week"].max()
@@ -211,14 +274,18 @@ def project_availability(rosters, injuries, season, week, regular_ids):
         bad_status = set(latest[latest["status"].isin(["RES", "INA", "CUT", "TRD", "RET", "EXE", "SUS"])]["gsis_id"])
     else:
         team_of, bad_status = {}, set()
+    gameday = gameday or {}
     for player_id, team in regular_ids:
-        playing = 1
-        if player_id in out_ids or player_id in bad_status:
+        playing = probs.get(player_id, 1.0)
+        live = gameday.get(player_id)
+        if live is not None:
+            playing = 0.0 if live in GAMEDAY_OUT else 1.0
+        if player_id in bad_status:
             playing = 0
         if team_of.get(player_id, team) != team:
             playing = 0
         rows.append({"player_id": player_id, "team": team, "season": season, "week": week, "playing": playing})
-    return pd.DataFrame(rows), bool(out_ids)
+    return pd.DataFrame(rows), bool(probs)
 
 
 def teammate_features(targets, team_abs, absent, qb_frame):
