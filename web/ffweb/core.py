@@ -14,6 +14,7 @@ Cookies are only passed to ESPN for this request and are never logged or saved.
 
 import hashlib
 import json
+import math
 import os
 import time
 from urllib.parse import parse_qs, urlparse
@@ -185,8 +186,36 @@ def league_snapshot(league, my_team_id=None, swid=None):
         "teams": teams,
         "scoring": rules,
         "draft": draft_picks(league),
+        "schedule": league_schedule(league, periods),
     }
     return snapshot, pd.DataFrame(rows)
+
+
+def league_schedule(league, periods):
+    """{week: {team_id: opponent_team_id}} for every scoring week ESPN has a matchup for."""
+    out = {}
+    for team in league.teams:
+        for index, opponent in enumerate(getattr(team, "schedule", None) or []):
+            opp_id = getattr(opponent, "team_id", None)
+            if opp_id is None or opp_id == team.team_id:
+                continue                                   # bye (playoff byes show the team itself)
+            for week in periods.get(index + 1, [index + 1]):
+                out.setdefault(int(week), {})[team.team_id] = opp_id
+    return out
+
+
+def demo_schedule(n_teams, weeks):
+    """Round-robin schedule (circle method) for the demo league."""
+    ids = list(range(1, n_teams + 1))
+    out = {}
+    for week in weeks:
+        rot = (week - 1) % (n_teams - 1)
+        order = [ids[0]] + ids[1:][rot:] + ids[1:][:rot]
+        out[week] = {}
+        for i in range(n_teams // 2):
+            a, b = order[i], order[-1 - i]
+            out[week][a], out[week][b] = b, a
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -246,6 +275,7 @@ def demo_league():
         "playoff_weeks": [15, 16, 17], "slot_counts": DEMO_SLOTS,
         "roster_size": sum(v for k, v in DEMO_SLOTS.items() if k != "IR"),
         "my_team_id": None, "teams": teams, "scoring": dict(data["base_rules"]), "demo": True, "draft": draft,
+        "schedule": demo_schedule(n, range(start, final + 1)),
     }
     return snapshot, pd.DataFrame(rows)
 
@@ -263,7 +293,7 @@ def league_weekly(players, snapshot):
     """ros_weekly-style table (one row per player-week) in this league's scoring."""
     data = projections()
     rescorer = Rescorer(data["base_rules"], snapshot["scoring"])
-    start = int(data["start_week"])
+    start = max(int(data["start_week"]), int(snapshot.get("current_week") or 0))   # never project played weeks
     weeks = [w for w in range(start, int(snapshot["final_week"]) + 1) if str(w) in _any_weeks(data)]
     playoff = set(snapshot.get("playoff_weeks", []))
     rows, nxt, missing = [], {}, []
@@ -287,7 +317,7 @@ def league_weekly(players, snapshot):
                 "opponent_team": entry.get("opp", ""), "points": round(float(pts or 0.0), 2),
                 "note": entry.get("note", "" if proj else "not in the projection pool"),
             })
-            if week == start:
+            if week == start and int(data["start_week"]) == start:
                 nxt[str(int(player["espn_id"]))] = {
                     "floor": None if floor is None else round(floor, 1),
                     "ceil": None if ceil is None else round(ceil, 1),
@@ -338,6 +368,10 @@ def _build(key, snapshot, players, league_id):
     if weekly.empty:
         raise UserError("No projections left for this league's season (the fantasy season may be over).")
     model = LeagueModel(weekly, snapshot)
+    ids = pd.to_numeric(weekly["espn_id"], errors="coerce")
+    notes = weekly[weekly["note"].astype(str).str.len() > 0]
+    model.notes = {(str(int(ids[i])) if pd.notna(ids[i]) else f"{r['name']}|{r['position']}", int(r["week"])): str(r["note"])
+                   for i, r in notes.iterrows()}
     data = projections()
     adp = {str(p["id"]): p.get("adp") for p in data["players"]}
     ppg = {}
@@ -370,10 +404,33 @@ def _player(model, pid, nxt=None):
     return out
 
 
-def lineup_for_week(model, ids, nxt):
-    """Best starting lineup for the next week, plus the bench."""
+def _week_player(model, pid, w, nxt=None):
+    """A player's row for week index w (points and NFL opponent that week)."""
+    out = _player(model, pid, nxt if w == 0 else None)
+    out["next"] = round(float(model.points[pid][w]), 1)
+    out["opp"] = str(model.opponents.loc[pid].iloc[w])
+    note = model.notes.get((pid, model.weeks[w]), "") if hasattr(model, "notes") else ""
+    if note:
+        out["note"] = note
+    return out
+
+
+def lineup_for_week(model, ids, nxt, w=0):
+    """Best starting lineup for week index w (0 = next week), plus the bench."""
     if not ids:
         return [], []
+    if w:
+        pts = np.array([model.points[p][w] for p in ids])
+        elig = eligibility_matrix([model.pos[p] for p in ids],
+                                  model.info.loc[ids, "eligible_slots"].fillna("").tolist(), model.slots)
+        _, assignment = best_lineup(pts, elig)
+        starters = sorted(((s, ids[r]) for r, s in assignment.items()), key=lambda x: x[0])
+        used, filled = {pid for _, pid in starters}, {s for s, _ in starters}
+        lineup = [{"slot": _label(model.slots[s]), **_week_player(model, pid, w)} for s, pid in starters]
+        lineup += [{"slot": _label(model.slots[s]), "name": "(empty)", "next": 0.0}
+                   for s in range(len(model.slots)) if s not in filled]
+        bench = sorted((_week_player(model, p, w) for p in ids if p not in used), key=lambda r: -r["next"])
+        return lineup, bench
     pts = np.array([model.points[p][0] for p in ids])
     elig = eligibility_matrix([model.pos[p] for p in ids], model.info.loc[ids, "eligible_slots"].fillna("").tolist(),
                               model.slots)
@@ -381,11 +438,72 @@ def lineup_for_week(model, ids, nxt):
     starters = sorted(((s, ids[r]) for r, s in assignment.items()), key=lambda x: x[0])
     used = {pid for _, pid in starters}
     filled = {s for s, _ in starters}
-    lineup = [{"slot": _label(model.slots[s]), **_player(model, pid, nxt)} for s, pid in starters]
+    lineup = [{"slot": _label(model.slots[s]), **_week_player(model, pid, 0, nxt)} for s, pid in starters]
     lineup += [{"slot": _label(model.slots[s]), "name": "(empty)", "next": 0.0}
                for s in range(len(model.slots)) if s not in filled]
-    bench = sorted((_player(model, p, nxt) for p in ids if p not in used), key=lambda r: -r["next"])
+    bench = sorted((_week_player(model, p, 0, nxt) for p in ids if p not in used), key=lambda r: -r["next"])
     return lineup, bench
+
+
+# Spread of one player's weekly score as a share of his projection, by position.
+# Measured from the model's own floor / ceiling (10th / 90th percentile of past misses).
+_SPREAD = {}
+
+
+def spread_ratios():
+    if not _SPREAD:
+        by_pos = {}
+        for p in projections()["players"]:
+            for e in p["weeks"].values():
+                if e.get("floor") is not None and e.get("ceil") is not None and e.get("pts", 0) > 3:
+                    by_pos.setdefault(p["pos"], []).append((e["ceil"] - e["floor"]) / 2.563 / e["pts"])
+        _SPREAD.update({pos: float(np.median(v)) for pos, v in by_pos.items() if len(v) >= 10})
+        _SPREAD.setdefault("K", 0.45)
+        _SPREAD.setdefault("D/ST", 0.75)
+    return _SPREAD
+
+
+def team_spread(lineup):
+    ratios = spread_ratios()
+    return math.sqrt(sum((ratios.get(r.get("pos"), 0.5) * max(r.get("next") or 0, 0)) ** 2 for r in lineup))
+
+
+def win_probability(mine, theirs):
+    """P(my starters outscore theirs), treating each player's score as independent and normal."""
+    diff = sum(r.get("next") or 0 for r in mine) - sum(r.get("next") or 0 for r in theirs)
+    sd = math.hypot(team_spread(mine), team_spread(theirs)) or 1.0
+    return 0.5 * (1 + math.erf(diff / (sd * math.sqrt(2))))
+
+
+def week_views(model, snapshot, me, nxt):
+    """ESPN-style week-by-week view: your lineup, this week's opponent, and the league scoreboard."""
+    schedule = {int(k): {int(a): int(b) for a, b in v.items()} for k, v in (snapshot.get("schedule") or {}).items()}
+    names = model.team_names
+    views = []
+    for w, week in enumerate(model.weeks):
+        lineups = {tid: lineup_for_week(model, ids, nxt, w) for tid, ids in model.rosters.items()}
+        totals = {tid: round(sum(r["next"] for r in lu[0]), 1) for tid, lu in lineups.items()}
+        pairs, seen = [], set()
+        for a, b in sorted(schedule.get(week, {}).items()):
+            if a in seen or b not in lineups or a not in lineups:
+                continue
+            seen |= {a, b}
+            prob = win_probability(lineups[a][0], lineups[b][0])
+            pairs.append({"a": a, "a_name": names.get(a, str(a)), "a_total": totals[a],
+                          "b": b, "b_name": names.get(b, str(b)), "b_total": totals[b],
+                          "a_win": round(prob, 3)})
+        view = {"week": week, "playoff": week in model.playoff_weeks, "scoreboard": pairs,
+                "rank": sorted(totals, key=lambda t: -totals[t]).index(me) + 1 if me in totals else None}
+        if me in lineups:
+            view["lineup"], view["bench"] = lineups[me]
+            view["total"] = totals[me]
+            opp = schedule.get(week, {}).get(me)
+            if opp in lineups:
+                view["opponent"] = {"id": opp, "name": names.get(opp, str(opp)), "total": totals[opp],
+                                    "lineup": lineups[opp][0],
+                                    "win": round(win_probability(lineups[me][0], lineups[opp][0]), 3)}
+        views.append(view)
+    return views
 
 
 # --------------------------------------------------------------------------
@@ -443,6 +561,7 @@ def analyze(payload):
                                   max_overpay=0.15, per_partner=2, per_player=3)
         result["my_team"] = {
             "lineup": lineup, "bench": bench,
+            "weeks": week_views(model, snapshot, me, nxt),
             "lineup_total": round(sum(r["next"] for r in lineup), 1),
             "ros_lineup_points": round(base, 1),
             "waiver_moves": moves,

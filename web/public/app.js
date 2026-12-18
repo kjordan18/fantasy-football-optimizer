@@ -43,7 +43,7 @@
     try {
       const data = await post("/api/analyze", payload);
       if (!demo) localStorage.setItem("ff_league_url", payload.league_url);
-      state = { payload: { ...payload, team_id: data.league.my_team_id }, data };
+      state = { payload: { ...payload, team_id: data.league.my_team_id }, data, week: 0 };
       render();
       setStatus(`Done in ${data.seconds}s.`);
       $("#results").hidden = false;
@@ -117,28 +117,11 @@
     p.innerHTML = `
       <div class="stats">
         <div class="stat"><div class="v">${num(m.lineup_total)}</div><div class="k">Projected starters, week ${wk}</div></div>
+        ${m.weeks && m.weeks[0] && m.weeks[0].opponent ? `<div class="stat"><div class="v">${Math.round(m.weeks[0].opponent.win * 100)}%</div><div class="k">Win chance vs ${esc(m.weeks[0].opponent.name)}</div></div>` : ""}
         <div class="stat"><div class="v">${num(m.ros_lineup_points, 0)}</div><div class="k">Rest-of-season starter points</div></div>
         <div class="stat"><div class="v">${rankOf(d.league.my_team_id)}</div><div class="k">Rest-of-season power rank</div></div>
       </div>
-      <h3>Best lineup for week ${wk}</h3>
-      ${table([
-        { label: "Slot", get: (r) => r.slot },
-        { label: "Player", get: playerCell, html: true },
-        { label: "Pos", get: (r) => (r.pos ? posTag(r.pos) : ""), html: true },
-        { label: "Opp", get: (r) => r.opp || "" },
-        { label: "Floor", n: true, get: (r) => num(r.floor) },
-        { label: "Proj", n: true, get: (r) => num(r.next) },
-        { label: "Ceiling", n: true, get: (r) => num(r.ceil) },
-        { label: "Why", get: (r) => r.why || "", cls: "why" },
-      ], m.lineup)}
-      <h3>Bench</h3>
-      ${table([
-        { label: "Player", get: playerCell, html: true },
-        { label: "Pos", get: (r) => posTag(r.pos), html: true },
-        { label: "Opp", get: (r) => r.opp || "" },
-        { label: `Wk ${wk}`, n: true, get: (r) => num(r.next) },
-        { label: "Rest of season", n: true, get: (r) => num(r.ros) },
-      ], m.bench)}
+      <div id="week-view"></div>
       <h3>Waiver moves</h3>
       <p class="hint">Free-agent swaps that raise your rest-of-season starting lineup the most.</p>
       ${table([
@@ -150,7 +133,84 @@
       <h3>Best available by position</h3>
       ${bestAvailable()}
       ${missing}`;
+    renderWeek(state.week ?? 0);
   }
+
+  // ---------------------------------------------------------- week by week
+  function renderWeek(i) {
+    const box = $("#week-view");
+    const views = state.data.my_team.weeks || [];
+    if (!box || !views.length) return;
+    i = Math.max(0, Math.min(i, views.length - 1));
+    state.week = i;
+    const v = views[i];
+    const me = state.data.league.teams.find((t) => String(t.id) === String(state.data.league.my_team_id));
+    const first = i === 0;
+    const pills = views.map((x, j) => `<button class="wk ${j === i ? "on" : ""}" data-wk="${j}" aria-pressed="${j === i}">
+        Wk ${x.week}${x.playoff ? '<span class="po">P</span>' : ""}</button>`).join("");
+    const o = v.opponent;
+    const pct = (x) => `${Math.round(x * 100)}%`;
+    const matchup = o ? `
+      <div class="card matchup">
+        <div class="side"><div class="tname">${esc(me ? me.name : "You")}</div><div class="big">${num(v.total)}</div>
+          <div class="hint">${pct(o.win)} to win</div></div>
+        <div class="vs">vs<div class="bar"><span style="width:${pct(o.win)}"></span></div></div>
+        <div class="side right"><div class="tname">${esc(o.name)}</div><div class="big">${num(o.total)}</div>
+          <div class="hint">${pct(1 - o.win)} to win</div></div>
+      </div>` : `
+      <div class="card matchup none"><div><div class="big">${num(v.total)}</div><div class="hint">projected starter points</div></div>
+        <p class="hint" style="margin:0">${v.playoff ? "No matchup set for you this week: a playoff bye, or the bracket isn't decided yet." : "No matchup scheduled this week."}
+        Your projected total ranks #${v.rank} of ${state.data.league.teams.length}.</p></div>`;
+    const cols = (withRange) => [
+      { label: "Slot", get: (r) => r.slot },
+      { label: "Player", get: (r) => playerCell(r) + (r.note ? ` <span class="muted note">${esc(r.note)}</span>` : ""), html: true },
+      { label: "Opp", get: (r) => r.opp || "" },
+      ...(withRange ? [{ label: "Floor", n: true, get: (r) => num(r.floor) }] : []),
+      { label: "Proj", n: true, get: (r) => num(r.next) },
+      ...(withRange ? [{ label: "Ceiling", n: true, get: (r) => num(r.ceil) }] : []),
+    ];
+    const hasRange = first && v.lineup.some((r) => r.floor != null);
+    const mine = `<div><h3>${esc(me ? me.name : "Your lineup")}</h3>${table(cols(hasRange), v.lineup)}</div>`;
+    const theirs = o ? `<div><h3>${esc(o.name)}</h3>${table(cols(false), o.lineup)}</div>` : "";
+    const board = v.scoreboard.length ? table([
+      { label: "Team", get: (r) => `${esc(r.a_name)}<br>${esc(r.b_name)}`, html: true },
+      { label: "Proj", n: true, get: (r) => `${num(r.a_total)}<br>${num(r.b_total)}`, html: true },
+      { label: "Win %", n: true, get: (r) => `${pct(r.a_win)}<br>${pct(1 - r.a_win)}`, html: true },
+    ], v.scoreboard, { rowClass: (r) => ([r.a, r.b].map(String).includes(String(state.data.league.my_team_id)) ? "me" : "") })
+      : `<div class="table-wrap"><div class="empty">No matchups scheduled for week ${v.week} yet.</div></div>`;
+    box.innerHTML = `
+      <div class="week-nav">
+        <button class="arrow" data-step="-1" ${i === 0 ? "disabled" : ""} aria-label="Previous week">&#8249;</button>
+        <div class="pills">${pills}</div>
+        <button class="arrow" data-step="1" ${i === views.length - 1 ? "disabled" : ""} aria-label="Next week">&#8250;</button>
+      </div>
+      <h3 style="margin-top:6px">Week ${v.week}${v.playoff ? " (playoffs)" : ""}</h3>
+      ${matchup}
+      <div class="${o ? "two-col" : ""}">${mine}${theirs}</div>
+      <details class="benchbox" ${first ? "" : ""}><summary>Bench (${v.bench.length})</summary>
+        ${table([
+          { label: "Player", get: (r) => playerCell(r) + (r.note ? ` <span class="muted note">${esc(r.note)}</span>` : ""), html: true },
+          { label: "Pos", get: (r) => posTag(r.pos), html: true },
+          { label: "Opp", get: (r) => r.opp || "" },
+          { label: `Wk ${v.week}`, n: true, get: (r) => num(r.next) },
+          { label: "Rest of season", n: true, get: (r) => num(r.ros) },
+        ], v.bench)}</details>
+      ${first && v.lineup.some((r) => r.why) ? `<details class="benchbox"><summary>Why these projections</summary>${table([
+          { label: "Player", get: (r) => r.name },
+          { label: "Matchup notes", get: (r) => r.why || "", cls: "why" }], v.lineup.filter((r) => r.why))}</details>` : ""}
+      <h3>League scoreboard, week ${v.week}</h3>
+      <p class="hint">Each team's best projected lineup. Win % assumes each player's score varies independently, with the spread the model's floor and ceiling imply.</p>
+      ${board}`;
+    box.querySelectorAll("[data-wk]").forEach((b) => b.addEventListener("click", () => renderWeek(Number(b.dataset.wk))));
+    box.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => renderWeek(state.week + Number(b.dataset.step))));
+  }
+
+  document.addEventListener("keydown", (e) => {
+    const panel = $('[data-panel="team"]');
+    if (!panel || panel.hidden || ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+    if (e.key === "ArrowLeft") renderWeek((state.week ?? 0) - 1);
+    if (e.key === "ArrowRight") renderWeek((state.week ?? 0) + 1);
+  });
 
   function bestAvailable() {
     const fas = state.data.free_agents;
