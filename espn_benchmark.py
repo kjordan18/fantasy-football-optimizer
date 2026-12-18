@@ -338,9 +338,17 @@ def matchup_model_predictions(base, ctx, test_seasons):
             from matchup import situations
             sit_sel = situations.load_selection() or {}
             keep += situations.extra_groups(position, groups, sit_sel)
+            from matchup import form
+            form_sel = form.load_selection()
+            keep += form.extra_groups(position, groups, form_sel)
             cols = base_feature_columns(pos_df, position) + [c for g in keep for c in groups[g]]
-            bundle = fit_channels(train, wpm.POSITION_COMPONENTS[position], cols)
+            targets = wpm.POSITION_COMPONENTS[position]
+            bundle = fit_channels(train, targets, cols)
             preds = predict_channels(bundle, test)
+            if position in form_sel.get("calibrate", []):
+                cal = form.fit_calibrator(train, targets, cols, season, fit_channels, predict_channels,
+                                          form_sel.get("calibration_seasons", 3), say=info)
+                preds = form.apply_calibration(cal, test, preds)
             if position == "QB" and sit_sel.get("qb_rule") and "sit_not_qb1" in test:
                 gate = test["sit_not_qb1"].to_numpy() == 1     # not his team's QB1: backup expectation
                 preds.loc[gate, "pred_total"] = situations.backup_qb_points(train)
