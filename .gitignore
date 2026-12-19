@@ -38,3 +38,6 @@ desktop.ini
 
 # Vercel CLI link folder
 .vercel/
+
+# Auto-refresh logs and state (auto_refresh.py)
+logs/

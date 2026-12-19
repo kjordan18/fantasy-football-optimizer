@@ -233,6 +233,17 @@ def _situation_rules(preds, subset, healthy, position, bundles, selection):
     return preds
 
 
+def saved_matchup_models(season, week):
+    """Saved matchup_models_<season>_wk<week>.pkl files at or before (season, week), newest first."""
+    import glob
+    found = []
+    for path in glob.glob(os.path.join(CACHE_DIR, "matchup_models_*_wk*.pkl")):
+        match = re.search(r"matchup_models_(\d+)_wk(\d+)\.pkl$", path)
+        if match and (int(match.group(1)), int(match.group(2))) <= (season, week):
+            found.append((int(match.group(1)), int(match.group(2)), path))
+    return sorted(found, reverse=True)
+
+
 def project_week(season, week, roster=None, ctx=None, base=None, verbose=True, retrain=False,
                  write_outputs=True):
     import weekly_projection_model as wpm
@@ -263,12 +274,26 @@ def project_week(season, week, roster=None, ctx=None, base=None, verbose=True, r
     form_selection = form.load_selection()
     model_path = os.path.join(CACHE_DIR, f"matchup_models_{season}_wk{week}.pkl")
     bundles = None
+    def _matches(stored):
+        return (stored.get("selected") == selected and stored.get("situations") == sit_selection.get("groups")
+                and stored.get("form") == form_selection)
+
     if not retrain and os.path.exists(model_path) and time.time() - os.path.getmtime(model_path) < 24 * 3600:
         stored = pd.read_pickle(model_path)
-        if (stored.get("selected") == selected and stored.get("situations") == sit_selection.get("groups")
-                and stored.get("form") == form_selection):
+        if _matches(stored):
             bundles = stored["bundles"]
             say("    using models trained earlier today (pass retrain=True to refit)")
+    if bundles is None and not retrain and os.environ.get("FF_PROJECTIONS_ONLY") == "1":
+        # Projections-only run (auto_refresh.py): reuse the newest saved matchup models,
+        # this week's however old, else the latest earlier week's. Features still use the newest games.
+        for found_season, found_week, path in saved_matchup_models(season, week):
+            stored = pd.read_pickle(path)
+            if _matches(stored):
+                bundles = stored["bundles"]
+                say(f"    projections only: reusing matchup models trained for {found_season} week {found_week}")
+                break
+        if bundles is None:
+            say("    projections only, but no saved matchup models match the current feature choice: training once")
     if bundles is None:
         say("    attaching matchup features to training history ...")
         train, groups = attach_matchup_features(history, ctx)

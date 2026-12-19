@@ -128,3 +128,29 @@ final game-status report are projected at their chance of playing, from
 record playing through past Questionable tags, snap share; trained on past
 seasons). Mid-week practice tags are not discounted.
 `python availability_benchmark.py` measures what this is worth on past weeks.
+
+## Automatic re-runs around game days
+
+`auto_refresh.py` re-projects the week on its own, with the saved models only
+(`run_all.py --projections-only`: no retraining, no backtest, no benchmark).
+Install it once as a Windows scheduled task that checks every 15 minutes:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File schedule_refresh.ps1          # install
+powershell -ExecutionPolicy Bypass -File schedule_refresh.ps1 -Remove  # uninstall
+```
+
+- **Pre-game:** 60-80 minutes before each kickoff slot (Thursday, Saturday,
+  Sunday early / late / night, Monday), after inactives, in game-day mode.
+- **Post-game:** after every game of a day is over, but only once
+  `data_freshness.py` confirms nflverse (final scores, player stats,
+  play-by-play, snap counts) and your ESPN league have all of that day's
+  games. It checks hourly; after 36 hours it runs anyway and logs what was
+  missing. Once half a week's games have kicked off it projects the next week.
+
+`python auto_refresh.py --status` shows the next run and recent decisions;
+`python data_freshness.py` runs the source check by hand. Logs are in
+`logs/auto_refresh/` (`history.log`, plus the full output of each run in
+`runs/`). The task only runs while you are signed in and the PC is awake; a
+missed run catches up when it wakes. Pushing to the web app is off unless you
+install with `-Push`.

@@ -16,6 +16,7 @@ Two ways to use this file:
        python run_all.py --backtest          # also re-pick the matchup features (~2 min)
        python run_all.py --skip espn weather # skip steps by name
        python run_all.py --benchmark         # also compare our past projections with ESPN's
+       python run_all.py --projections-only  # re-project with the saved models: no training at all
 
 Steps
   1  setup     packages, ESPN login, files
@@ -51,6 +52,7 @@ RUN_BENCHMARK = False    # True = also run step 11 (ours vs ESPN on finished wee
 USE_ESPN_BLEND = False   # True = blend our projections with ESPN's (shelved: ESPN is a diagnostic, not an input)
 RUN_ROS = True           # step 12 (rest-of-season projections, ~1-2 min) and step 13 (trade ideas)
 RUN_WEB_EXPORT = True    # step 14 (projections for the whole player pool, for the web app; ~2-4 min)
+PROJECTIONS_ONLY = False # True = never retrain: reuse the saved models however old (auto_refresh.py sets this)
 
 import json
 import os
@@ -83,7 +85,10 @@ if __name__ == "__main__" and "ipykernel" not in sys.modules:
     parser.add_argument("--benchmark", action="store_true", help="also compare past projections with ESPN's")
     parser.add_argument("--no-espn-blend", action="store_true", help="don't blend our projections with ESPN's")
     parser.add_argument("--espn-blend", action="store_true", help="blend our projections with ESPN's (off by default)")
+    parser.add_argument("--projections-only", action="store_true",
+                        help="reuse the saved models however old: no training, no backtest, no benchmark")
     args = parser.parse_args()
+    PROJECTIONS_ONLY = PROJECTIONS_ONLY or args.projections_only
     SEASON, WEEK, SKIP = args.season, args.week, args.skip
     RUN_BACKTEST = True if args.backtest else (False if args.no_backtest else RUN_BACKTEST)
     RUN_BENCHMARK = RUN_BENCHMARK or args.benchmark
@@ -91,6 +96,11 @@ if __name__ == "__main__" and "ipykernel" not in sys.modules:
         USE_ESPN_BLEND = True
     if args.no_espn_blend:
         USE_ESPN_BLEND = False
+
+PROJECTIONS_ONLY = PROJECTIONS_ONLY or os.environ.get("FF_PROJECTIONS_ONLY") == "1"
+if PROJECTIONS_ONLY:
+    RUN_BACKTEST, RUN_BENCHMARK = False, False
+    os.environ["FF_PROJECTIONS_ONLY"] = "1"   # read by matchup.project_week (reuse last week's matchup models)
 
 RUN_START = time.time()
 STATE = {}   # things later steps reuse
@@ -228,10 +238,13 @@ step(4, "Main projection model", "weekly_projection_model.py: per-channel projec
 
 if not skipped("main"):
     # Point the main model at this week without editing the file
+    main_argv = ["weekly_projection_model.py"] + (["--max-age-days", "36500"] if PROJECTIONS_ONLY else [])
     code = (
         "import sys, weekly_projection_model as m; "
-        f"m.PROJECTED_SEASON = {SEASON}; m.PROJECTED_WEEK = {WEEK}; sys.argv = ['weekly_projection_model.py']; m.main()"
+        f"m.PROJECTED_SEASON = {SEASON}; m.PROJECTED_WEEK = {WEEK}; sys.argv = {main_argv!r}; m.main()"
     )
+    if PROJECTIONS_ONLY:
+        info("projections only: using the saved models in model_cache/ however old")
     started = time.time()
     status = run_script(["-c", code])
     check(status == 0, "weekly_projection_model.py finished", f"weekly_projection_model.py exited with code {status}")
