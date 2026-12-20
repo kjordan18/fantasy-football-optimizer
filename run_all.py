@@ -51,6 +51,8 @@ RUN_BENCHMARK = False    # True = also run step 11 (ours vs ESPN on finished wee
 USE_ESPN_BLEND = False   # True = blend our projections with ESPN's (shelved: ESPN is a diagnostic, not an input)
 RUN_ROS = True           # step 12 (rest-of-season projections, ~1-2 min) and step 13 (trade ideas)
 RUN_WEB_EXPORT = True    # step 14 (projections for the whole player pool, for the web app; ~2-4 min)
+USE_PLAYER_NEWS = True   # read ESPN/RotoWire player news: moves Questionable players' chance of playing,
+                         # catches late downgrades (matchup/news.py; first run of the day ~15-30 s)
 
 import json
 import os
@@ -60,6 +62,8 @@ import time
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
 os.chdir(PROJECT_DIR)
+if not USE_PLAYER_NEWS:
+    os.environ["FF_NO_NEWS"] = "1"
 if PROJECT_DIR not in sys.path:
     sys.path.insert(0, PROJECT_DIR)
 

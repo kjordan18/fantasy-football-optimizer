@@ -128,3 +128,37 @@ final game-status report are projected at their chance of playing, from
 record playing through past Questionable tags, snap share; trained on past
 seasons). Mid-week practice tags are not discounted.
 `python availability_benchmark.py` measures what this is worth on past weeks.
+
+## Player news
+
+Between the Friday injury report and kickoff, coaches and beat writers say
+things the report can't: "expected to play", "game-time decision", "the team
+plans to make him inactive", "downgraded to out". `matchup/news.py` reads every
+RotoWire blurb in ESPN's player-news feed (text and timestamp only, never ESPN's
+projections), works out which parts are about the player himself, and turns
+the phrases into signals: inactive / active / ruled out / leaning out /
+game-time decision / leaning in / no designation / setback, the latest
+practice note, and role words (will start, committee, snap count).
+
+Each weekly run (`USE_PLAYER_NEWS` in `run_all.py`):
+
+- **Questionable players**: the Questionable model's chance of playing is moved
+  by the news (for example, "expected to play" 83% -> 90%; "ruled out" -> 0).
+- **Late downgrades**: a player with no Out tag whose latest news says ruled
+  out, inactive or placed on IR is projected at 0, and his teammates get his work.
+- **Mid-week**: "unlikely to play" news counts before the final report is out.
+- Every projection gets `news_signals` and `news_headline` columns.
+
+Every blurb read is kept in `matchup/cache/news_archive.parquet`, so the
+history grows past the ~200 items ESPN keeps per player.
+
+```bash
+python news_benchmark.py    # backtest on last + this season's Questionable tags, refit the weights
+```
+
+On 2025-2026 Questionable tags at QB/RB/WR/TE (Brier score, lower is better):
+model alone 0.217; with news read the night before 0.189; read 2 hours before
+kickoff 0.151. Of players whose latest news said "ruled out", 3% played;
+"leaning out" 16%; "leaning in" 89%. Role words are shown but don't change
+points yet: the benchmark's role check (needs step 11's output) measures
+whether they should.

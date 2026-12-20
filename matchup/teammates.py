@@ -55,6 +55,8 @@ def questionable_play_prob(practice_status):
 
 
 Q_MODEL = {}      # {(gsis_id, season, week): chance of playing}, filled by matchup.features.build_context
+NEWS = {}         # {(gsis_id, season, week): chance of playing after player news}, filled by matchup.news.prepare
+NEWS_NOTES = {}   # {gsis_id: {"signals", "headline", "p_before_news"}} for projection notes
 
 
 def report_status(injuries, season, week):
@@ -68,8 +70,12 @@ def report_status(injuries, season, week):
         if status in ("Out", "Doubtful"):
             out[row.gsis_id] = 0.0
         elif status == "Questionable":
-            out[row.gsis_id] = Q_MODEL.get((row.gsis_id, season, week),
-                                           questionable_play_prob(getattr(row, "practice_status", None)))
+            key = (row.gsis_id, season, week)
+            out[row.gsis_id] = NEWS.get(key, Q_MODEL.get(key, questionable_play_prob(getattr(row, "practice_status", None))))
+    # news after (or before) the final report: late downgrades and "unlikely to play"
+    for (pid, s, w), prob in NEWS.items():
+        if s == season and w == week and pid not in out:
+            out[pid] = prob
     return out
 QB_PRIOR_DROPBACKS = 150      # shrink QB ratings toward league average
 QB_HALF_LIFE_GAMES = 16

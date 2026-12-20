@@ -242,6 +242,8 @@ def project_week(season, week, roster=None, ctx=None, base=None, verbose=True, r
     roster = pd.read_csv(os.path.join(PROJECT_DIR, "my_roster.csv")) if roster is None else roster
     ctx = build_context(range(FIRST_SEASON, season + 1), current_season=season, verbose=verbose) if ctx is None else ctx
     base = build_base_features(range(FIRST_SEASON, season + 1), verbose=verbose) if base is None else base
+    from matchup import news as player_news
+    player_news.prepare(ctx, season, week, say=say)
 
     sel_path = os.path.join(OUTPUT_DIR, "selected_feature_groups.json")
     if os.path.exists(sel_path):
@@ -364,8 +366,18 @@ def project_week(season, week, roster=None, ctx=None, base=None, verbose=True, r
     # already OUT, so anyone still listed is active.
     from matchup import teammates
     final_q = teammates.report_status(ctx["injuries"], season, week)
-    final_q = {pid: p for pid, p in final_q.items() if 0 < p < 1}
     pid_col = output.get("player_id", pd.Series(None, index=output.index))
+    # ruled out by the news after the injury report (not yet OUT on ESPN)
+    news_out = {pid for (pid, s, w), p in teammates.NEWS.items() if s == season and w == week and p == 0}
+    news_out_mask = pid_col.isin(list(news_out)) & ~out_mask & (not ctx.get("gameday"))
+    if news_out_mask.any():
+        for col in ("pred_median", "pred_floor", "pred_ceiling"):
+            if col in output:
+                output.loc[news_out_mask, col] = 0.0
+        output.loc[news_out_mask, "projection_note"] = [
+            f"out per latest news ({player_news.note_for(pid) or 'ruled out'})" for pid in pid_col[news_out_mask]]
+        out_mask = out_mask | news_out_mask
+    final_q = {pid: p for pid, p in final_q.items() if 0 < p < 1}
     q_mask = pid_col.isin(list(final_q)) & ~out_mask & output["pred_median"].notna() & (not ctx.get("gameday"))
     midweek = (status == "QUESTIONABLE") & ~pid_col.isin(list(final_q)) & ~out_mask
     output.loc[midweek & (output["projection_note"].fillna("") == ""), "projection_note"] = \
@@ -378,7 +390,15 @@ def project_week(season, week, roster=None, ctx=None, base=None, verbose=True, r
             output.loc[idx, "pred_median"] = round(if_plays * prob, 2)
             if "pred_floor" in output:
                 output.loc[idx, "pred_floor"] = 0.0
-            output.loc[idx, "projection_note"] = f"questionable: {prob:.0%} chance to play, {if_plays:.1f} if he plays"
+            pid = output.loc[idx, "player_id"]
+            before = (teammates.NEWS_NOTES.get(pid) or {}).get("p_before_news")
+            moved = f" (was {before:.0%} before the news)" if before is not None and abs(before - prob) >= 0.05 else ""
+            note = f"questionable: {prob:.0%} chance to play{moved}, {if_plays:.1f} if he plays"
+            news_note = player_news.note_for(pid)
+            output.loc[idx, "projection_note"] = f"{note}; {news_note}" if news_note else note
+    # latest news for everyone, for the tables and the web app
+    output["news_signals"] = [(teammates.NEWS_NOTES.get(pid) or {}).get("signals", "") for pid in pid_col]
+    output["news_headline"] = [(teammates.NEWS_NOTES.get(pid) or {}).get("headline", "") for pid in pid_col]
     bye = output["projection_note"] == "bye week"
     output.loc[bye, ["pred_median", "pred_floor", "pred_ceiling"]] = 0.0
 
