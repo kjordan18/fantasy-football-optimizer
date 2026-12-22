@@ -99,6 +99,22 @@ The biggest effects:
   form. That's regression to the mean, which the new features now correct
   for.
 
+## Playoff stakes (`stakes.py`)
+
+Works out whether each team is eliminated, has clinched, or is locked into its
+playoff seed before every week, by playing out the rest of the schedule with
+the NFL tiebreakers. `python stakes_benchmark.py` re-runs the study.
+
+* **Eliminated teams:** regulars play and score about as usual. No adjustment.
+* **Clinched teams:** normal until the last week of the season. In that week
+  some rest people when there's little seeding left to gain, so those players
+  get a note but no cut.
+* **Locked seed, last week of the season:** only 44% of regulars played, and
+  the ones who did scored 61% of their projection. Projections are cut to
+  match. If a player is also Questionable, the lower chance of playing is
+  used, not both. On game day only the lighter workload is applied, because
+  inactives are already known.
+
 ## Files in `output/`
 
 | File | Contents |

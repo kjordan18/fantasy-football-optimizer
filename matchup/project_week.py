@@ -382,6 +382,12 @@ def project_week(season, week, roster=None, ctx=None, base=None, verbose=True, r
     bye = output["projection_note"] == "bye week"
     output.loc[bye, ["pred_median", "pred_floor", "pred_ceiling"]] = 0.0
 
+    # ---- last week of the season: starters on teams with a locked playoff seed often rest
+    from matchup import stakes
+    applied = {pid: p for pid, p in final_q.items() if q_mask.any() and pid in set(pid_col[q_mask])}
+    output = stakes.apply_locked_rule(output, ctx["schedules"], season, week, chance=applied,
+                                      gameday=bool(ctx.get("gameday")), skip=out_mask | bye)
+
     # ---- D/ST and comparison from the main model's roster_projection.csv
     main_path = os.path.join(PROJECT_DIR, "roster_projection.csv")
     if os.path.exists(main_path):

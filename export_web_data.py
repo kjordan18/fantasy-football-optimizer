@@ -162,7 +162,7 @@ def next_week_projection(pool, season, week, ctx, base, use_weather=True):
             "points": float(median),
             "floor": _num(row.get("pred_floor")),
             "ceiling": _num(row.get("pred_ceiling")),
-            "why": "; ".join(t for t in (_text(row.get("projection_note")) if "questionable" in str(row.get("projection_note")) else "", _text(row.get("matchup_notes"))) if t),
+            "why": "; ".join(t for t in (_text(row.get("projection_note")) if any(k in str(row.get("projection_note")) for k in ("questionable", "may rest")) else "", _text(row.get("matchup_notes"))) if t),
         }
     return out
 
