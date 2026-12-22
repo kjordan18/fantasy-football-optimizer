@@ -79,6 +79,26 @@ when you've already clinched a spot.
   other teams.
 * **League + scarcity.** ROS power rankings and the positional scarcity table.
 
+## Position value and manager habits
+
+```bash
+python -m trade.position_value        # what each position is worth vs. its draft price
+python -m trade.manager_tendencies    # what each manager in your league pays for it
+```
+
+`position_value.py` re-scores every season since 2020 with your rules, fills
+the whole league's lineup slots each week to find replacement level, and
+compares what players returned with what their preseason rank costs. It uses
+the league size from the step 12 snapshot (`--teams 12` overrides it). D/ST
+isn't covered.
+
+`manager_tendencies.py` reads your league's drafts, pickups and trades from
+ESPN and estimates how far each manager leans toward or away from each
+position, counting the players they passed on as well as the ones they took.
+It handles snake drafts, not auctions. With a single draft the leans are weak
+evidence. Its output names your leaguemates, so it stays in `trade/output/`,
+which git ignores.
+
 ## Later: web app
 
 `engine.py` takes two plain inputs, the ROS table and the league snapshot
